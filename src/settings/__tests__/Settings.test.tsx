@@ -77,6 +77,7 @@ describe('Settings', () => {
       fireEvent.click(screen.getByRole('tab', { name: 'Graphics' }))
 
       expect(screen.getByTestId('settings-display-panel')).toBeInTheDocument()
+      expect(screen.getByTestId('settings-ranking-panel')).toBeInTheDocument()
       expect(screen.getByTestId('settings-fx-panel')).toBeInTheDocument()
       expect(screen.queryByTestId('settings-perf-overlay-toggle')).not.toBeInTheDocument()
     })

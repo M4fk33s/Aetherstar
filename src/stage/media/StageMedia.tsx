@@ -84,6 +84,8 @@ export function StageMedia({
   const coverUrl = resolveCoverUrl(sourceDir, meta)
   const backgroundUrl = resolveBackgroundUrl(sourceDir, meta)
   const [videoFailed, setVideoFailed] = useState(false)
+  /** True once the video has a decoded frame to show, i.e. once the ambient layer beneath it is dead weight. */
+  const [videoHasFrame, setVideoHasFrame] = useState(false)
 
   /**
    * The `<audio>` element is the *only* sound source on this stage. Karaoke
@@ -157,6 +159,7 @@ export function StageMedia({
   // A new song gets a fresh chance at its video and its stems.
   useEffect(() => {
     setVideoFailed(false)
+    setVideoHasFrame(false)
   }, [videoUrl])
   useEffect(() => {
     setVocalStemFailed(false)
@@ -217,7 +220,11 @@ export function StageMedia({
           that were never copied) degrades to a picture with no flash of empty
           black, and never blanks the stage. */}
       <div data-testid="stage-ambient-fallback">
-        <AmbientFallback backgroundUrl={backgroundUrl} coverUrl={coverUrl} />
+        <AmbientFallback
+          backgroundUrl={backgroundUrl}
+          coverUrl={coverUrl}
+          hidden={Boolean(videoUrl) && !videoFailed && videoHasFrame}
+        />
       </div>
       {videoUrl && !videoFailed && (
         <video
@@ -227,6 +234,8 @@ export function StageMedia({
           playsInline
           muted
           preload="auto"
+          onLoadedData={() => setVideoHasFrame(true)}
+          onEmptied={() => setVideoHasFrame(false)}
           onError={(event) => {
             // Non-fatal, so not a crash: audio is the clock source, video is
             // decoration, and the background takes its place.

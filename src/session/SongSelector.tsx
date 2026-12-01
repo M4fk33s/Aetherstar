@@ -8,11 +8,13 @@ import { tokens } from '../design/tokens'
 import { AddLibraryFolderButton } from '../library/AddLibraryFolderButton'
 import { useLibraryStore } from '../library/useLibraryStore'
 import { useSfx } from '../audio/useSfx'
+import { useAppPreferencesStore } from '../settings/appPreferencesStore'
 import type { LibrarySong } from '../library/types'
 import { usePlayersStore } from '../players/store'
 import { useSessionStore } from './sessionStore'
 import { DESIGN_UNIT, SURFACE, TEXT, VIEWPORT_HEIGHT, u } from './songSelect/layout'
 import { distinctLanguages, letterCounts, letterOf, seededShuffle } from './songSelect/filters'
+import { flattenGroups, groupByArtist, type ArtistGroup } from './songSelect/groupByArtist'
 import { useSongSelection } from './songSelect/useSongSelection'
 import { useSongHighscores } from './songSelect/useSongHighscores'
 import { useSelectorShortcuts } from './songSelect/useSelectorShortcuts'
@@ -65,6 +67,10 @@ export function SongSelector({ onSongPicked }: SongSelectorProps) {
   const jukebox = sessionMode === 'jukebox'
   const [activeLetter, setActiveLetter] = useState<string | null>(null)
   const [shuffleSeed, setShuffleSeed] = useState(0)
+  // Remembered between visits (a way of looking at the list, not a filter), so a
+  // finished song does not clear it the way it clears the search.
+  const groupedByArtist = useAppPreferencesStore((state) => state.groupSongsByArtist)
+  const setGroupedByArtist = useAppPreferencesStore((state) => state.setGroupSongsByArtist)
 
   // The folder is the user's and changes behind the app's back, so opening the
   // selector re-indexes it -- without ever blocking or blanking the grid,
@@ -83,10 +89,16 @@ export function SongSelector({ onSongPicked }: SongSelectorProps) {
   }, [])
 
   const letters = useMemo(() => letterCounts(results), [results])
-  const visibleSongs = useMemo(() => {
+  // What the grid shows, in the order it shows it. Grouped, that order *is* the
+  // grouping (artist after artist), so "the next song" when a preview plays out
+  // follows what is on screen rather than the list underneath it.
+  const { visibleSongs, groups } = useMemo<{ visibleSongs: LibrarySong[]; groups: ArtistGroup[] | null }>(() => {
     const filtered = activeLetter ? results.filter((song) => letterOf(song) === activeLetter) : results
-    return shuffleSeed === 0 ? filtered : seededShuffle(filtered, shuffleSeed)
-  }, [results, activeLetter, shuffleSeed])
+    const ordered = shuffleSeed === 0 ? filtered : seededShuffle(filtered, shuffleSeed)
+    if (!groupedByArtist) return { visibleSongs: ordered, groups: null }
+    const clustered = groupByArtist(ordered)
+    return { visibleSongs: flattenGroups(clustered), groups: clustered }
+  }, [results, activeLetter, shuffleSeed, groupedByArtist])
 
   // The grid's own order is what "the next song" means when a preview plays out.
   const { selected, revealSelected, handleSelect, handleQuickStart, handleHover, handleStart } = useSongSelection(
@@ -115,6 +127,8 @@ export function SongSelector({ onSongPicked }: SongSelectorProps) {
     playSfx('confirm')
     useSessionStore.getState().queueJukeboxSong(selected)
   }, [selected, playSfx])
+
+  const handleToggleGrouping = useCallback(() => setGroupedByArtist(!groupedByArtist), [groupedByArtist, setGroupedByArtist])
 
   useSelectorShortcuts({ onFavorite: handleToggleFavorite, onAddToQueue: jukebox ? handleAddToQueue : undefined })
 
@@ -169,10 +183,11 @@ export function SongSelector({ onSongPicked }: SongSelectorProps) {
         />
         <SongGrid
           songs={visibleSongs}
+          groups={groups}
           selectedPath={selectedPath}
           revealSelected={revealSelected}
           favorites={favorites}
-          resetKey={`${activeLetter}#${shuffleSeed}`}
+          resetKey={`${activeLetter}#${shuffleSeed}#${groupedByArtist}`}
           filters={filters}
           onSelect={handleSelect}
           onQuickStart={handleQuickStart}
@@ -190,6 +205,8 @@ export function SongSelector({ onSongPicked }: SongSelectorProps) {
         isReindexing={isReindexing}
         scanProgress={scanProgress}
         indexedCount={results.length}
+        groupByArtist={groupedByArtist}
+        onToggleGroupByArtist={handleToggleGrouping}
         onSearch={(next) => void search(next)}
         onShuffle={() => setShuffleSeed((seed) => seed + 1 || 1)}
         onRefresh={() => void reindexStaleRoots(0)}

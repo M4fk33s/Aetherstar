@@ -4,6 +4,8 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { BORDER_RADIUS_PERCENT, PlayerBadge } from '../players/PlayerBadge'
 import { NEUTRAL_FALLBACK_COLOR } from '../players/colors'
 import { micRimColor, springTransition } from '../design/tokens'
+import { MicLevelRing } from './MicLevelRing'
+import { maxRingExtraFor } from './micRing'
 import { PRESS_SCALE, pressMotion } from '../design/motion'
 import { useT } from '../i18n'
 
@@ -16,6 +18,12 @@ interface SelectablePlayerBadgeProps {
    * permanent colours, so the only colour on this card comes from the mic.
    */
   micNumber: number | null
+  /**
+   * The input behind that mic, for the rim that thickens with the singer's
+   * voice. Leave out (or null) and the rim simply does not move.
+   */
+  micDeviceId?: string | null
+  micChannelIndex?: number
   /** Edge of the square this card occupies in layout, unscaled. */
   size: number
   /** Every mic is taken and this player is not holding one. */
@@ -35,6 +43,8 @@ export function SelectablePlayerBadge({
   name,
   avatarUrl,
   micNumber,
+  micDeviceId = null,
+  micChannelIndex = 0,
   size,
   disabled = false,
   onClick,
@@ -161,6 +171,8 @@ export function SelectablePlayerBadge({
           borderColor: rimColor,
           borderRadius: rimRadius,
           padding: rimInset - rimWidth,
+          // The level ring below is positioned against this box.
+          position: 'relative',
         }}
       >
         {/* Unselected profiles are neutral: no profile owns a colour here. The
@@ -172,6 +184,18 @@ export function SelectablePlayerBadge({
           avatarUrl={avatarUrl}
           size={avatarSize}
         />
+        {/* The rim thickening with the picked player's microphone. After the
+            avatar, so it paints over its edge rather than under it. */}
+        {selected && (
+          <MicLevelRing
+            deviceId={micDeviceId}
+            channelIndex={micChannelIndex}
+            color={rimColor}
+            radius={Math.max(0, rimRadius - rimWidth)}
+            maxExtraPx={maxRingExtraFor(size)}
+            reducedMotion={Boolean(reduceMotion)}
+          />
+        )}
       </motion.span>
 
       <span

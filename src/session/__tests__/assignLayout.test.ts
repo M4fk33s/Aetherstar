@@ -8,6 +8,7 @@ import {
   captionAllowanceFor,
   columnsFor,
   gapFor,
+  rowGapFor,
 } from '../assignLayout'
 
 const VIEWPORTS = [
@@ -60,6 +61,29 @@ describe('gapFor', () => {
   })
 })
 
+// Rows need less than columns: only one badge's growth reaches into a row gap,
+// and the caption under the upper row is not scaled. Spending the column gap on
+// rows cost height the screen does not have, and the bottom row fell off.
+describe('rowGapFor', () => {
+  it('absorbs one badge\'s selected growth plus a focus outline', () => {
+    for (let size = MIN_BADGE_SIZE; size <= 600; size += 1) {
+      expect(rowGapFor(size)).toBeGreaterThanOrEqual((size * (MAX_SELECTED_SCALE - 1)) / 2 + FOCUS_RING_EXTENT)
+    }
+  })
+
+  it('is clearly tighter than the gap between columns', () => {
+    for (let size = MIN_BADGE_SIZE; size <= 600; size += 1) {
+      expect(rowGapFor(size)).toBeLessThan(gapFor(size))
+    }
+    // About half of it, at the usual size: 20px against 39px at 190.
+    expect(rowGapFor(190)).toBeLessThanOrEqual(gapFor(190) * 0.6)
+  })
+
+  it('still grows with the badge', () => {
+    expect(rowGapFor(400)).toBeGreaterThan(rowGapFor(120))
+  })
+})
+
 describe('assignGridFor', () => {
   it.each(VIEWPORTS)('lays every party size out inside the $name viewport', (viewport) => {
     PARTY_SIZES.forEach((playerCount) => {
@@ -109,6 +133,30 @@ describe('assignGridFor', () => {
     const eight = assignGridFor({ playerCount: 8, viewportWidth: 1920, viewportHeight: 1080 }).badgeSize
 
     expect(eight).toBeLessThan(two)
+  })
+
+  it('reports a row gap tighter than the column gap, and sizes the badge as before', () => {
+    VIEWPORTS.forEach((viewport) => {
+      PARTY_SIZES.forEach((playerCount) => {
+        const grid = assignGridFor({ playerCount, ...viewport })
+        expect(grid.rowGap).toBe(rowGapFor(grid.badgeSize))
+        expect(grid.rowGap).toBeLessThan(grid.gap)
+        // The gap between columns is exactly what it always was.
+        expect(grid.gap).toBe(gapFor(grid.badgeSize))
+      })
+    })
+  })
+
+  it('keeps every row, with its real (tighter) gaps, inside the space the badge was sized for', () => {
+    VIEWPORTS.forEach((viewport) => {
+      PARTY_SIZES.forEach((playerCount) => {
+        const grid = assignGridFor({ playerCount, ...viewport })
+        const rowHeight = grid.badgeSize + captionAllowanceFor(grid.badgeSize)
+        expect(grid.rows * rowHeight + (grid.rows - 1) * grid.rowGap).toBeLessThanOrEqual(
+          grid.rows * (grid.badgeSize + captionAllowanceFor(grid.badgeSize) + grid.gap),
+        )
+      })
+    })
   })
 
   it('reports the row count implied by the column count', () => {

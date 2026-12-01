@@ -7,6 +7,7 @@ import { usePlayersStore } from '../players/store'
 import { useSessionStore } from './sessionStore'
 import { useScene } from '../scenes/useScene'
 import { useSfx } from '../audio/useSfx'
+import { usePitchStore } from '../audio/pitchStore'
 import { SelectablePlayerBadge } from './SelectablePlayerBadge'
 import { PlayerForm } from '../players/PlayerForm'
 import { BackButton } from '../scenes/SceneHeader'
@@ -93,6 +94,21 @@ export function SessionAssign() {
     useMicSlotStore.getState().load()
   }, [])
 
+  // A picked player's rim thickens with their microphone, so the configured
+  // mics have to be capturing while this screen is up. Held under a name (see
+  // useMicSlotStore.acquireCaptures) and released on leaving, so nothing keeps
+  // streaming into a song or the menus; the shared pitch listener is what
+  // delivers the levels, and is safe next to the app's other subscribers.
+  useEffect(() => {
+    const unsubscribe = usePitchStore.getState().subscribeToEvents()
+    const mics = useMicSlotStore.getState()
+    void mics.acquireCaptures('player-select')
+    return () => {
+      unsubscribe()
+      void mics.releaseCaptures('player-select')
+    }
+  }, [])
+
   // assignLayout budgets the badge, its caption and the title/footer chrome;
   // every row here also carries a difficulty chip, so its height comes off the
   // viewport first. Solved twice because the chip scales with the badge.
@@ -137,7 +153,7 @@ export function SessionAssign() {
       // Exactly one window tall, not `min-h-screen` or flex-1: the roster scrolls in the
       // middle band below, so the footer -- and Start with it -- can never be
       // pushed off the bottom or covered, whatever the window size or roster.
-      className="flex w-full flex-none flex-col gap-6 overflow-hidden p-8"
+      className="flex w-full flex-none flex-col gap-3 overflow-hidden p-8"
       style={sessionScreenStyle({ height: '100vh' })}
       data-testid="session-assign"
       variants={CONTAINER_VARIANTS}
@@ -191,7 +207,10 @@ export function SessionAssign() {
                 style={{
                   display: 'grid',
                   gridTemplateColumns: `repeat(${grid.columns}, ${grid.badgeSize}px)`,
-                  gap: grid.gap,
+                  // Rows sit closer than the badges in a row: a row's gap has only one
+                  // badge's growth to absorb (see rowGapFor).
+                  columnGap: grid.gap,
+                  rowGap: grid.rowGap,
                   justifyContent: 'center',
                   justifyItems: 'center',
                   alignItems: 'start',
@@ -210,6 +229,8 @@ export function SessionAssign() {
                         name={player.name}
                         avatarUrl={player.avatarUrl}
                         micNumber={micNumber}
+                        micDeviceId={micNumber === null ? null : (slots[micNumber - 1]?.deviceId ?? null)}
+                        micChannelIndex={micNumber === null ? 0 : (slots[micNumber - 1]?.channelIndex ?? 0)}
                         size={grid.badgeSize}
                         disabled={lineupFull && !selectedIds.includes(player.id)}
                         onClick={() => toggle(player.id)}

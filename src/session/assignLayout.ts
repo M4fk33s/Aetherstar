@@ -51,13 +51,18 @@ const MAX_BADGE_VIEWPORT_FRACTION = 0.24
 /** Extra air in the gutter beyond the two hard requirements, so it never reads as tight. */
 const GUTTER_BREATHING_ROOM = 8
 
+/** The same, for the gap between rows: smaller, because that gap has far less to absorb (see `rowGapFor`). */
+const ROW_GAP_BREATHING_ROOM = 4
+
 export interface AssignGrid {
   columns: number
   rows: number
   /** Edge of the square each badge occupies in layout, unscaled. */
   badgeSize: number
-  /** Grid gap, in both axes. */
+  /** Gap between two badges in a row: absorbs both neighbours' growth and focus outlines. */
   gap: number
+  /** Gap between two rows. Smaller than `gap`; see `rowGapFor`. */
+  rowGap: number
 }
 
 export interface AssignGridInput {
@@ -86,6 +91,22 @@ export function gapFor(badgeSize: number): number {
   return (
     Math.ceil(badgeSize * (MAX_SELECTED_SCALE - 1)) + 2 * FOCUS_RING_EXTENT + GUTTER_BREATHING_ROOM
   )
+}
+
+/**
+ * The gap between two *rows*, derived the same way but for one axis.
+ *
+ * Side by side, a badge's growth and its neighbour's meet in the same gutter,
+ * which is why `gapFor` budgets for both. Between rows only one avatar grows
+ * towards the other: the upper row's caption and the difficulty chip under it
+ * are not scaled, and the badge's own downward growth is already cleared by the
+ * caption's `scaleClearance`. So a row gap needs one badge's overhang, one
+ * focus outline and some air -- roughly half of what the columns need. Giving
+ * rows the column gap spent that much height twice on a screen that has none
+ * to spare, and on a low-resolution display the bottom row fell off the end.
+ */
+export function rowGapFor(badgeSize: number): number {
+  return Math.ceil((badgeSize * (MAX_SELECTED_SCALE - 1)) / 2) + FOCUS_RING_EXTENT + ROW_GAP_BREATHING_ROOM
 }
 
 /**
@@ -122,5 +143,9 @@ export function assignGridFor({ playerCount, viewportWidth, viewportHeight }: As
   const maxBadgeSize = Math.max(BASE_MAX_BADGE_SIZE, Math.round(viewportHeight * MAX_BADGE_VIEWPORT_FRACTION))
   const badgeSize = Math.max(MIN_BADGE_SIZE, Math.min(maxBadgeSize, Math.floor(Math.min(byWidth, byHeight))))
 
-  return { columns, rows, badgeSize, gap: gapFor(badgeSize) }
+  // The badge is still sized as if rows were separated by the full column gap:
+  // that estimate is deliberately kept, so the tighter rows are slack in the
+  // layout (the last row clears the footer) rather than a reason to make every
+  // badge bigger and run out of room again.
+  return { columns, rows, badgeSize, gap: gapFor(badgeSize), rowGap: rowGapFor(badgeSize) }
 }

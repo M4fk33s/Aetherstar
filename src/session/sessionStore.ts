@@ -285,6 +285,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   finishSong: (results) => {
     const { selectedSong, mode } = get()
     if (selectedSong) recordPlay(selectedSong.path, mode)
+    // A sung song ends whatever filtering led to it: the next pick starts from
+    // the whole library again instead of the narrowed list left on screen.
+    useLibraryStore.getState().resetFilters()
     set((state) => {
       const playerIds =
         state.assignedPlayerIds && state.assignedPlayerIds.length > 0

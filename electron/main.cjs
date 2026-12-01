@@ -22,6 +22,7 @@ const { startSampling } = require('./audio/cpuUsage.cjs')
 const { registerMicMonitorIpcHandlers } = require('./audio/monitor-ipc.cjs')
 const audienceSettings = require('./windows/settings.cjs')
 const windowMode = require('./windows/window-mode.cjs')
+const windowPlacement = require('./windows/window-placement.cjs')
 const calibrationSettings = require('./calibration/settings.cjs')
 const { pickTargetDisplay } = require('./windows/display-targeting.cjs')
 const { createAudienceWindow, registerDisplayHotplugHandling, createWindowPresence } = require('./windows/audience-window.cjs')
@@ -83,6 +84,9 @@ const audiencePresence = createWindowPresence((open) => {
  * OS fires during teardown are not mistaken for the user choosing a window.
  */
 let isQuitting = false
+
+/** How long a full-screen change has to stand before it is remembered (see syncDisplayMode). */
+const DISPLAY_MODE_SETTLE_MS = 250
 /** @type {ReturnType<typeof createScoreStateBroadcaster> | null} */
 let scoreBroadcaster = null
 /** @type {import('better-sqlite3').Database | null} */
@@ -142,6 +146,10 @@ function getWindowModeSettingsPath() {
   return path.join(app.getPath('userData'), 'window-mode.json')
 }
 
+function getWindowPlacementSettingsPath() {
+  return path.join(app.getPath('userData'), 'window-placement.json')
+}
+
 function getMicMonitorSettingsPath() {
   return path.join(app.getPath('userData'), 'mic-monitor.json')
 }
@@ -193,6 +201,13 @@ function createWindow() {
   // window restores to the moment anyone leaves full screen.
   const { windowed } = windowMode.readWindowMode(getWindowModeSettingsPath())
 
+  // Where the window was last left -- its size and position, and whether it was
+  // maximized. Only honoured if enough of it is still on a screen: the monitor
+  // it was on may be unplugged since.
+  const placement = windowPlacement.readWindowPlacement(getWindowPlacementSettingsPath())
+  const savedBounds =
+    placement.bounds && windowPlacement.boundsOnSomeDisplay(placement.bounds, screen.getAllDisplays()) ? placement.bounds : null
+
   // Closing the previous main window set this (see the 'close' handler
   // below). On macOS the app outlives that window and `activate` brings a new
   // one up here -- which must not inherit "quitting", or none of its
@@ -200,10 +215,11 @@ function createWindow() {
   isQuitting = false
 
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 640,
-    minHeight: 480,
+    width: savedBounds?.width ?? 1200,
+    height: savedBounds?.height ?? 800,
+    ...(savedBounds ? { x: savedBounds.x, y: savedBounds.y } : {}),
+    minWidth: windowPlacement.MIN_WIDTH,
+    minHeight: windowPlacement.MIN_HEIGHT,
     show: false,
     fullscreen: !windowed,
     backgroundColor: '#12121a',
@@ -239,17 +255,44 @@ function createWindow() {
   // macOS fires leave-full-screen while it dismantles the window's full-screen
   // space on quit, which would otherwise persist `windowed: true` at the end of
   // every single session -- see electron/windows/window-mode.cjs.
+  //
+  // Deferred a moment and re-checked when it fires: a window that is being
+  // closed can report leaving full screen *before* its `close` event, and a
+  // write made on the spot would store that teardown as the user's choice. By
+  // the time the timer runs, `close` has set isQuitting and the write is skipped.
+  let displayModeTimer = null
   const syncDisplayMode = () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return
-    if (!windowMode.isUserDrivenModeChange({ quitting: isQuitting, windowDestroyed: false })) return
-    const mode = currentDisplayMode()
-    windowMode.writeWindowMode(getWindowModeSettingsPath(), { windowed: mode.windowed })
-    mainWindow.webContents.send(IPC_CHANNELS.WINDOW_DISPLAY_MODE_CHANGED.channel, mode)
+    if (displayModeTimer !== null) clearTimeout(displayModeTimer)
+    displayModeTimer = setTimeout(() => {
+      displayModeTimer = null
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      if (!windowMode.isUserDrivenModeChange({ quitting: isQuitting, windowDestroyed: false })) return
+      const mode = currentDisplayMode()
+      windowMode.writeWindowMode(getWindowModeSettingsPath(), { windowed: mode.windowed })
+      mainWindow.webContents.send(IPC_CHANNELS.WINDOW_DISPLAY_MODE_CHANGED.channel, mode)
+    }, DISPLAY_MODE_SETTLE_MS)
   }
+
+  // Size, position and maximized state, saved as they change (debounced) and
+  // once more as the window closes.
+  let lastPlacement = placement
+  const placementSaver = windowPlacement.createPlacementSaver({
+    capture: () => {
+      lastPlacement = windowPlacement.capturePlacement(mainWindow, lastPlacement)
+      return lastPlacement
+    },
+    write: (next) => windowPlacement.writeWindowPlacement(getWindowPlacementSettingsPath(), next),
+  })
 
   mainWindow.once('ready-to-show', () => {
     const win = mainWindow
     if (!win) return
+    // Back to maximized if that is how the window was left. Before show(), so
+    // it appears maximized rather than opening and then jumping. Not in full
+    // screen: that has the whole screen already, and the flag is what it
+    // returns to when full screen is left.
+    if (windowed && placement.maximized) win.maximize()
+
     // Avoid the white flash while the renderer boots.
     win.show()
 
@@ -268,6 +311,9 @@ function createWindow() {
     // default would look as if it had never worked.
     win.on('enter-full-screen', syncDisplayMode)
     win.on('leave-full-screen', syncDisplayMode)
+
+    // Same reasoning: only a window that is up and being used has a placement worth keeping.
+    for (const event of ['resize', 'move', 'maximize', 'unmaximize', 'restore']) win.on(event, () => placementSaver.schedule())
   })
 
   hideWindowMenuBar(mainWindow)
@@ -293,6 +339,12 @@ function createWindow() {
   // resulting leave-full-screen would reach syncDisplayMode.
   mainWindow.on('close', () => {
     isQuitting = true
+    // The last word on placement, while the window is still alive to ask.
+    placementSaver.flush()
+    if (displayModeTimer !== null) {
+      clearTimeout(displayModeTimer)
+      displayModeTimer = null
+    }
   })
 
   mainWindow.on('closed', () => {
@@ -383,7 +435,7 @@ if (!app.requestSingleInstanceLock()) {
       const { dbPath, thumbnailsDir } = getLibraryPaths()
       db = libraryDb.openDb(dbPath)
       mediaProtocol.registerMediaProtocol({
-        getKnownRoots: () => libraryDb.listRoots(db).map((r) => r.path),
+        getKnownRoots: () => getLibraryRootPaths(),
         thumbnailsDir,
       })
       playersDb = playersDbModule.openPlayersDb(getPlayersPaths().dbPath)
@@ -479,11 +531,36 @@ app.on('web-contents-created', (_event, contents) => {
 })
 
 /**
+ * The library's root folders, as paths, for the two media protocols.
+ *
+ * Both protocols check a request against the roots, and a <video> issues a
+ * stream of range requests for the whole song -- so this used to be a
+ * synchronous SQLite query on the main process's event loop (which also runs
+ * live pitch judging) several times a second for as long as a video played.
+ * The roots only change in the add/remove IPC handlers below, which call
+ * invalidateLibraryRootPaths(), so "a root added a moment ago works at once"
+ * still holds: the very next request re-reads them.
+ */
+let libraryRootPathsCache = null
+
+function getLibraryRootPaths() {
+  if (!db) return []
+  if (libraryRootPathsCache === null) {
+    libraryRootPathsCache = libraryDb.listRoots(db).map((root) => root.path)
+  }
+  return libraryRootPathsCache
+}
+
+function invalidateLibraryRootPaths() {
+  libraryRootPathsCache = null
+}
+
+/**
  * Where app-media:// may read from: the configured library roots, the app's
  * own data (avatars, thumbnails, the library DB's neighbours), the bundled
  * fixtures/ and assets/, and anything the user picked in an open dialog this
- * session. Read on every request, so a library root added a moment ago works
- * at once.
+ * session. Assembled per request (the picked paths and a just-changed root
+ * must take effect at once); only the SQLite read behind it is cached.
  */
 function getAppMediaAllowedRoots() {
   const roots = [
@@ -492,12 +569,10 @@ function getAppMediaAllowedRoots() {
     path.join(__dirname, '..', 'assets'),
     ...userPickedPaths,
   ]
-  if (db) {
-    try {
-      for (const root of libraryDb.listRoots(db)) roots.push(root.path)
-    } catch (error) {
-      console.error('[main] could not read library roots for app-media://:', error)
-    }
+  try {
+    roots.push(...getLibraryRootPaths())
+  } catch (error) {
+    console.error('[main] could not read library roots for app-media://:', error)
   }
   return roots
 }
@@ -789,12 +864,14 @@ function registerCalibrationIpcHandlers() {
 function registerLibraryIpcHandlers() {
   ipcMain.handle(IPC_CHANNELS.LIBRARY_ADD_ROOT.channel, (_event, rootPath) => {
     libraryDb.addRoot(db, rootPath)
+    invalidateLibraryRootPaths()
     return startLibraryScan(rootPath)
   })
 
   ipcMain.handle(IPC_CHANNELS.LIBRARY_REMOVE_ROOT.channel, (_event, rootPath) => {
     thumbnailBackfillsRunning.delete(rootPath)
     libraryDb.removeRoot(db, rootPath)
+    invalidateLibraryRootPaths()
   })
 
   ipcMain.handle(IPC_CHANNELS.LIBRARY_LIST_ROOTS.channel, () => libraryDb.listRoots(db))

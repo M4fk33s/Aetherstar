@@ -1,8 +1,11 @@
-import { render, screen, fireEvent } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { act, render, screen, fireEvent } from '@testing-library/react'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { SelectablePlayerBadge } from '../SelectablePlayerBadge'
 import { MIC_RIM_COLORS } from '../../design/tokens'
 import { BORDER_RADIUS_PERCENT } from '../../players/PlayerBadge'
+import { usePitchStore } from '../../audio/pitchStore'
+import type { DeviceCaptureState } from '../../audio/types'
+import { maxRingExtraFor } from '../micRing'
 
 function renderBadge(props: Partial<React.ComponentProps<typeof SelectablePlayerBadge>> = {}) {
   return render(
@@ -178,5 +181,94 @@ describe('SelectablePlayerBadge when every mic is taken', () => {
     fireEvent.click(screen.getByTestId('selectable-player-badge'))
 
     expect(onClick).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * The rim thickens with the picked player's microphone, so a singer can see
+ * their mic is live before the song starts. Which mic is the one the badge was
+ * given -- the level of any other input must not move it.
+ */
+describe('SelectablePlayerBadge mic level rim', () => {
+  function capture(level: number): DeviceCaptureState {
+    return { latest: null, samples: [], latencyMs: null, level, levelAt: Date.now() }
+  }
+
+  function setCaptures(captures: Record<string, DeviceCaptureState>) {
+    act(() => {
+      usePitchStore.setState({ activeCaptures: captures })
+    })
+  }
+
+  function extraPx(): number {
+    return Number(screen.getByTestId('mic-level-ring').getAttribute('data-extra-px'))
+  }
+
+  afterEach(() => {
+    act(() => {
+      usePitchStore.setState({ activeCaptures: {} })
+    })
+  })
+
+  it('has no level ring on a player nobody has picked', () => {
+    renderBadge({ micNumber: null, micDeviceId: 'mic-a' })
+    expect(screen.queryByTestId('mic-level-ring')).not.toBeInTheDocument()
+  })
+
+  it('has one on a picked player, resting at nothing extra while their mic is silent', () => {
+    renderBadge({ micNumber: 2, micDeviceId: 'mic-a' })
+    expect(screen.getByTestId('mic-level-ring')).toBeInTheDocument()
+    expect(extraPx()).toBe(0)
+  })
+
+  it('thickens as the picked player\'s mic gets louder', () => {
+    renderBadge({ micNumber: 2, micDeviceId: 'mic-a' })
+
+    setCaptures({ 'mic-a': capture(0.03) })
+    const quiet = extraPx()
+    setCaptures({ 'mic-a': capture(0.3) })
+    const loud = extraPx()
+
+    expect(quiet).toBeGreaterThan(0)
+    expect(loud).toBeGreaterThan(quiet)
+  })
+
+  it('never thickens past its allowance, however hot the input', () => {
+    renderBadge({ micNumber: 2, micDeviceId: 'mic-a', size: 190 })
+    setCaptures({ 'mic-a': capture(1) })
+    expect(extraPx()).toBe(maxRingExtraFor(190))
+  })
+
+  it('follows the right channel of the right device, and ignores every other input', () => {
+    renderBadge({ micNumber: 2, micDeviceId: 'mic-a', micChannelIndex: 1 })
+
+    // Another device, and channel 0 of this one: not this singer's mic.
+    setCaptures({ 'mic-b': capture(0.5), 'mic-a': capture(0.5) })
+    expect(extraPx()).toBe(0)
+
+    setCaptures({ 'mic-a#1': capture(0.5) })
+    expect(extraPx()).toBeGreaterThan(0)
+  })
+
+  it('stays at rest for a mic with no input configured', () => {
+    renderBadge({ micNumber: 2, micDeviceId: null })
+    setCaptures({ 'mic-a': capture(0.5) })
+    expect(extraPx()).toBe(0)
+  })
+
+  it('draws as an inset band as thick as the level says, so it reads as the rim itself growing inwards', () => {
+    renderBadge({ micNumber: 1, micDeviceId: 'mic-a' })
+    setCaptures({ 'mic-a': capture(0.3) })
+    const band = screen.getByTestId('mic-level-ring').style.boxShadow
+    expect(band).toContain('inset')
+    expect(band).toContain(`${extraPx()}px`)
+  })
+
+  it('does not change the badge\'s footprint when it thickens: it is an overlay, not a border', () => {
+    renderBadge({ micNumber: 2, micDeviceId: 'mic-a', size: 190 })
+    const before = screen.getByTestId('badge-rim').style.borderWidth
+    setCaptures({ 'mic-a': capture(0.5) })
+    expect(screen.getByTestId('badge-rim').style.borderWidth).toBe(before)
+    expect(screen.getByTestId('selectable-player-badge').style.width).toBe('190px')
   })
 })

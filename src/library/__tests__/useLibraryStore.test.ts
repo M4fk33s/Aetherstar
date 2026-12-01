@@ -410,4 +410,49 @@ describe('favourites', () => {
     await useLibraryStore.getState().loadFavorites()
     expect(useLibraryStore.getState().favorites.size).toBe(0)
   })
+  describe('resetFilters', () => {
+    it('returns to the whole library: no query, no flags, default sort', async () => {
+      await useLibraryStore.getState().search({ query: 'nova', favoritesOnly: true, duetOnly: true, language: 'Dutch', sort: 'title' })
+      vi.mocked(window.api!.library.search).mockClear()
+
+      useLibraryStore.getState().resetFilters()
+      await vi.waitFor(() => expect(useLibraryStore.getState().filters).toEqual({}))
+
+      // The read is for the unfiltered list.
+      expect(window.api!.library.search).toHaveBeenCalledWith({})
+    })
+
+    it('does nothing -- and reads nothing -- when nothing is filtered', async () => {
+      await useLibraryStore.getState().search({})
+      vi.mocked(window.api!.library.search).mockClear()
+
+      useLibraryStore.getState().resetFilters()
+
+      expect(window.api!.library.search).not.toHaveBeenCalled()
+      expect(useLibraryStore.getState().filters).toEqual({})
+    })
+
+    it('treats a different sort order as a filter, but not the default one', async () => {
+      await useLibraryStore.getState().search({ sort: 'artist' })
+      vi.mocked(window.api!.library.search).mockClear()
+      useLibraryStore.getState().resetFilters()
+      expect(window.api!.library.search).not.toHaveBeenCalled()
+
+      await useLibraryStore.getState().search({ sort: 'mostSung' })
+      useLibraryStore.getState().resetFilters()
+      await vi.waitFor(() => expect(useLibraryStore.getState().filters).toEqual({}))
+    })
+
+    it('drops a query that is still waiting out its debounce, so it cannot land after the reset', async () => {
+      vi.useFakeTimers()
+      try {
+        useLibraryStore.getState().searchQuery('late')
+        useLibraryStore.getState().resetFilters()
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS * 3)
+        expect(useLibraryStore.getState().filters).toEqual({})
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
 })

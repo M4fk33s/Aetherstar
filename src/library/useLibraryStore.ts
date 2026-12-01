@@ -34,6 +34,19 @@ function baseFilterKey(filters: LibrarySearchFilters): string {
   ])
 }
 
+/** True when anything narrows the list or reorders it away from the default (artist) order. */
+function hasActiveFilters(filters: LibrarySearchFilters): boolean {
+  return Boolean(
+    filters.query?.trim() ||
+      filters.language ||
+      filters.edition ||
+      filters.duetOnly ||
+      filters.hasVideoOnly ||
+      filters.favoritesOnly ||
+      (filters.sort && filters.sort !== 'artist'),
+  )
+}
+
 function withoutQuery(filters: LibrarySearchFilters): LibrarySearchFilters {
   const rest = { ...filters }
   delete rest.query
@@ -79,6 +92,12 @@ interface LibraryStoreState {
   search: (filters?: LibrarySearchFilters) => Promise<void>
   /** Change only the free-text query, debounced by SEARCH_DEBOUNCE_MS. */
   searchQuery: (query: string) => void
+  /**
+   * Back to the whole, default-sorted library: no query, language, edition or
+   * flags. Called once a song has been sung, so the next pick starts from the
+   * full list. A no-op (no database read) when nothing is filtered.
+   */
+  resetFilters: () => void
   setFilters: (filters: LibrarySearchFilters) => void
   refreshScanErrors: () => Promise<void>
   loadFavorites: () => Promise<void>
@@ -202,6 +221,19 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       queryTimer = null
       void get().search({ ...get().filters, query })
     }, SEARCH_DEBOUNCE_MS)
+  },
+
+  resetFilters: () => {
+    // A query that is still waiting out its debounce would otherwise land
+    // after the reset and bring the old filter back.
+    if (queryTimer !== null) {
+      clearTimeout(queryTimer)
+      queryTimer = null
+    }
+    if (!hasActiveFilters(get().filters)) return
+    get()
+      .search({})
+      .catch((error) => logCrash('library:reset-filters', error))
   },
 
   setFilters: (filters) => {

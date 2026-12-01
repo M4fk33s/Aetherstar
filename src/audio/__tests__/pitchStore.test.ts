@@ -294,9 +294,9 @@ describe('usePitchStore', () => {
     it('drops the vanished device capture and keeps every surviving one', async () => {
       // The regression: the handler used to `set({ devices })` and nothing
       // else, so activeCaptures kept an entry for hardware that is physically
-      // gone. MicStatusPill counts that map ("2 MICS LIVE" with one mic
-      // unplugged) and Sing gates the whole gameplay overlay on it being
-      // non-empty, so a stale entry is a lie both of them repeat.
+      // gone. Anything that counts that map ("2 mics live" with one mic
+      // unplugged) and Sing, which gates the whole gameplay overlay on it being
+      // non-empty, would repeat a stale entry as a lie.
       usePitchStore.getState().subscribeToEvents()
       await act(async () => {
         await usePitchStore.getState().startCapture(MIC_1.id)

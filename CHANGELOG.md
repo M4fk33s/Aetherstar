@@ -7,6 +7,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The score cards during a song are now a live ranking: the highest score is on top, and when
+  someone is overtaken they slide down while the singer who passed them grows slightly and
+  slides up over them.
+- A setting (Settings > Graphics > Live ranking) to show the ranking along the bottom of the
+  screen instead of the right-hand side. At the bottom, the lanes stretch across the width the
+  ranking used to take.
+- A "Group by artist" checkbox on the song selection page: songs are clustered under a heading
+  per artist. The choice is remembered.
+
+### Changed
+
+- During a song the "N mics live" label at the bottom is gone, and the lyrics sit lower, just
+  above the live ranking (or at the bottom of the screen when the ranking is on the right).
+  The lanes get the space that frees up.
+- On the player selection screen a picked player's coloured rim gets thicker with the level of
+  their microphone, so you can see a mic is live before the song starts.
+- The rows of players on the player selection screen sit closer together, so the bottom row no
+  longer falls off a low-resolution screen.
+- The window remembers its size, position and whether it was maximized between launches.
+- Song selection starts from the full library again after a song has been sung, instead of
+  keeping the previous search and filters.
+
 ## [1.1.1] - 2026-10-29
 
 ### Changed

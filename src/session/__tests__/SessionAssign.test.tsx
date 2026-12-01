@@ -404,9 +404,32 @@ describe('SessionAssign layout', () => {
 
     const grid = screen.getByTestId('session-assign-grid')
     const badgeSize = Number.parseFloat(screen.getAllByTestId('selectable-player-badge')[0].style.width)
-    const gap = Number.parseFloat(grid.style.gap)
+    const gap = Number.parseFloat(grid.style.columnGap)
 
     expect(gap / 2).toBeGreaterThanOrEqual((badgeSize * (MAX_SELECTED_SCALE - 1)) / 2 + FOCUS_RING_EXTENT)
+  })
+
+  it('holds the configured mics live while the screen is up, and lets go when it leaves', () => {
+    seedRoster(3)
+    const { unmount } = render(<SessionAssign />)
+    expect(useMicSlotStore.getState().captureHolders).toContain('player-select')
+
+    unmount()
+    expect(useMicSlotStore.getState().captureHolders).not.toContain('player-select')
+  })
+
+  it('keeps the rows closer together than the badges in a row, so the bottom row is not pushed off a low-resolution screen', () => {
+    seedRoster(8)
+    render(<SessionAssign />)
+
+    const grid = screen.getByTestId('session-assign-grid')
+    const badgeSize = Number.parseFloat(screen.getAllByTestId('selectable-player-badge')[0].style.width)
+    const rowGap = Number.parseFloat(grid.style.rowGap)
+    const columnGap = Number.parseFloat(grid.style.columnGap)
+
+    expect(rowGap).toBeLessThan(columnGap)
+    // Still clear of one badge's growth and its focus outline.
+    expect(rowGap).toBeGreaterThanOrEqual((badgeSize * (MAX_SELECTED_SCALE - 1)) / 2 + FOCUS_RING_EXTENT)
   })
 
   it('sizes the badges from the viewport rather than a hardcoded 190px', () => {

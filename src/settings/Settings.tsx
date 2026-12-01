@@ -11,6 +11,7 @@ import { SettingsLibraryPanel } from './SettingsLibraryPanel'
 import { SettingsDisplayPanel } from './SettingsDisplayPanel'
 import { SettingsWindowPanel } from './SettingsWindowPanel'
 import { SettingsFxPanel } from './SettingsFxPanel'
+import { SettingsRankingPanel } from './SettingsRankingPanel'
 import { SettingsLanguagePanel } from './SettingsLanguagePanel'
 import { useAppPreferencesStore } from './appPreferencesStore'
 import { useT } from '../i18n'
@@ -103,6 +104,7 @@ export function Settings() {
                     user has to scroll past two other panels to find. */}
                 <SettingsWindowPanel />
                 <SettingsDisplayPanel />
+                <SettingsRankingPanel />
                 <SettingsFxPanel />
                 {/* Last: set once (and usually right already -- it follows the
                     system language), so it should not push the window and

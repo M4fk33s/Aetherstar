@@ -1,6 +1,6 @@
 {
   "name": "aetherstar",
-  "version": "1.1.1",
+  "version": "1.1.4",
   "description": "Party karaoke for UltraStar song libraries",
   "author": "D3X",
   "license": "MIT",
@@ -20,6 +20,7 @@
   },
   "scripts": {
     "dev": "concurrently -k -n VITE,ELECTRON -c cyan,magenta \"npm:dev:renderer\" \"npm:dev:electron\"",
+    "dist": "npm run build && electron-builder",
     "dev:renderer": "vite",
     "predev:electron": "npm run build:native && npm run rebuild:electron",
     "dev:electron": "wait-on tcp:5173 && cross-env NODE_ENV=development electron .",
@@ -30,7 +31,6 @@
     "prepackage": "npm run build:native && npm run rebuild:electron",
     "package": "npm run build && electron-builder --dir",
     "predist": "npm run build:native && npm run rebuild:electron",
-    "dist": "npm run build && electron-builder",
     "predist:mac": "npm run build:native && npm run rebuild:electron && node scripts/check-mac-signing.mjs",
     "dist:mac": "npm run build && electron-builder --mac",
     "predist:win": "npm run build:native && npm run rebuild:electron",

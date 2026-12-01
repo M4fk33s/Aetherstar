@@ -26,6 +26,15 @@ export type MixerVolumes = Record<MixerChannel, number>
  */
 export type MenuMusicMode = 'library' | 'builtin' | 'off'
 
+/**
+ * Where the live ranking sits while singing.
+ *
+ * `topRight` is a column of score cards down the right edge, beside the lanes;
+ * `bottom` is one row along the bottom of the screen, and the width the column
+ * used to take goes to the lanes. See stage/layout.ts.
+ */
+export type RankingPlacement = 'topRight' | 'bottom'
+
 export interface AppPreferences {
   /**
    * Developer frame-time overlay. A diagnostic, not a preference, so Settings
@@ -50,4 +59,12 @@ export interface AppPreferences {
   language: string | null
   /** Settings > Audio & Mics > Menu music. See MenuMusicMode. */
   menuMusicMode: MenuMusicMode
+  /** Settings > Graphics > Live ranking. See RankingPlacement. */
+  rankingPlacement: RankingPlacement
+  /**
+   * The "Group by artist" box on the song-selection page: songs are clustered
+   * under a heading per artist. A way of looking at the list rather than a
+   * filter, so it is remembered and a finished song does not reset it.
+   */
+  groupSongsByArtist: boolean
 }

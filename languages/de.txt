@@ -85,6 +85,12 @@ settings.display.primary = Hauptbildschirm
 settings.fx.reduce.label = Weniger Effekte
 settings.fx.reduce.description = Weniger Partikel und schlichtere Grafik, für schwächere Rechner.
 
+settings.ranking.title = Live-Rangliste
+settings.ranking.placement.label = Position
+settings.ranking.placement.description = Wo die Rangliste beim Singen erscheint. Unten werden die Bahnen über die ganze Breite gezogen.
+settings.ranking.placement.topRight = Oben rechts
+settings.ranking.placement.bottom = Unten
+
 # --- Einstellungen > Grafik > Sprache ----------------------------------------
 settings.language.title = Sprache
 settings.language.auto.label = Automatisch
@@ -238,8 +244,6 @@ sing.mediaError.message = Die Audio- oder Videodatei für diesen Song fehlt oder
 sing.mediaError.action = Song verlassen
 sing.noSong = Kein Song ausgewählt.
 sing.songCard.meta = {artist} · {bpm} BPM · {time}
-sing.micsLive.one = {count} Mikro aktiv
-sing.micsLive.other = {count} Mikros aktiv
 sing.micHealth.noDevice = Kein Mikro gefunden. Es wird nichts gewertet.
 sing.micHealth.noCapture = Mikro läuft nicht. Es wird nichts gewertet.
 sing.micHealth.noFrames = Das Mikro sendet keinen Ton mehr. Es wird nichts gewertet.
@@ -327,6 +331,8 @@ songSelect.filter.language = Sprache: {language}
 songSelect.filter.languageAll = Alle
 songSelect.filter.random = Zufällig
 songSelect.filter.refresh = Bibliothek aktualisieren
+songSelect.group.checkbox = Nach Künstler gruppieren
+songSelect.group.unknownArtist = Unbekannter Künstler
 songSelect.hint.favorite = Favorit
 songSelect.hint.addToQueue = In die Warteschlange
 songSelect.status.indexed.one = {count} Song erfasst

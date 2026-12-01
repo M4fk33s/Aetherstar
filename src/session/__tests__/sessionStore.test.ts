@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useSessionStore, isSessionScene } from '../sessionStore'
 import { useSceneStore } from '../../scenes/sceneStore'
 import { useMicHealthStore } from '../../game/state/useMicHealthStore'
+import { useLibraryStore } from '../../library/useLibraryStore'
 import type { LibrarySong } from '../../library/types'
 import type { SessionSongResult } from '../types'
 
@@ -123,6 +124,13 @@ describe('useSessionStore', () => {
     expect(state.lastResult).toEqual(RESULT)
     expect(state.songsPlayedThisSession).toBe(1)
     expect(state.phase).toBe('results')
+  })
+
+  it('finishSong clears the song-selection filters, so the next pick starts from the whole library', () => {
+    const resetFilters = vi.spyOn(useLibraryStore.getState(), 'resetFilters')
+    useSessionStore.getState().finishSong(RESULT)
+    expect(resetFilters).toHaveBeenCalledTimes(1)
+    resetFilters.mockRestore()
   })
 
   it('finishSong accepts a result per assigned player', () => {

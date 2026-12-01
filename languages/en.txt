@@ -112,6 +112,12 @@ settings.display.primary = Main display
 settings.fx.reduce.label = Reduce effects
 settings.fx.reduce.description = Fewer particles and simpler visuals, for slower computers.
 
+settings.ranking.title = Live ranking
+settings.ranking.placement.label = Position
+settings.ranking.placement.description = Where the ranking shows while singing. At the bottom, the lanes stretch across the full width.
+settings.ranking.placement.topRight = Top right
+settings.ranking.placement.bottom = Bottom
+
 # --- Settings > Graphics > Language ------------------------------------------
 settings.language.title = Language
 settings.language.auto.label = Automatic
@@ -282,8 +288,6 @@ sing.mediaError.action = Leave song
 sing.noSong = No song selected.
 # {artist} comes from the song file, {bpm} is a number, {time} is e.g. "1:12 / 4:22".
 sing.songCard.meta = {artist} · {bpm} BPM · {time}
-sing.micsLive.one = {count} mic live
-sing.micsLive.other = {count} mics live
 sing.micHealth.noDevice = No microphone found. Nothing is being scored.
 sing.micHealth.noCapture = Microphone not running. Nothing is being scored.
 sing.micHealth.noFrames = Microphone stopped sending audio. Nothing is being scored.
@@ -381,6 +385,8 @@ songSelect.filter.language = Language: {language}
 songSelect.filter.languageAll = All
 songSelect.filter.random = Random
 songSelect.filter.refresh = Refresh library
+songSelect.group.checkbox = Group by artist
+songSelect.group.unknownArtist = Unknown artist
 songSelect.hint.favorite = Favourite
 songSelect.hint.addToQueue = Add to queue
 songSelect.status.indexed.one = {count} song indexed

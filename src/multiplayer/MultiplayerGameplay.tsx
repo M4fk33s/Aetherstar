@@ -7,7 +7,6 @@ import { Gameplay, LOCAL_PLAYER_ID_FALLBACK } from '../game/Gameplay'
 import { LanePanel } from '../game/lane/LanePanel'
 import { LanePagingContext, useLanePagingValue } from '../game/lane/LanePagingContext'
 import { laneGapPx, laneHeightForPlayerCount } from '../game/lane/laneStack'
-import { MicStatusPill } from '../game/hud/MicStatusPill'
 import { ScoreColumn, type ScoreEntry } from '../game/hud/ScoreColumn'
 import { useScoreStore } from '../game/state/useScoreStore'
 import { useHitStore } from '../game/state/useHitStore'
@@ -17,12 +16,8 @@ import { TugOfWarBar } from '../session/duel/TugOfWarBar'
 import { useStageClockContext } from '../stage/timing/StageClockContext'
 import { linesForLane } from './laneParts'
 import { useLaneColorsStore } from './laneColors'
-import {
-  STAGE_GRID_CLASS,
-  STAGE_LANE_CELL,
-  STAGE_SCORE_COLUMN_CELL,
-  STAGE_STATUS_CELL,
-} from '../stage/layout'
+import { STAGE_LANE_CELL, stageGridClass, stageRankingCell } from '../stage/layout'
+import { useAppPreferencesStore } from '../settings/appPreferencesStore'
 import { useMicSlotStore } from './store'
 import { captureKeyOfSlot } from './captureKey'
 import { claimableMicNumbers } from './slots'
@@ -184,16 +179,17 @@ export function MultiplayerGameplay({ meta, lines, beatPosition, assignedPlayerI
   const ownOpacity = useInstrumentalFade(stageClock ? NO_LINES : lines, meta.bpm, beatPosition)
   const laneOpacity = stageClock?.instrumentalOpacity ?? ownOpacity
 
-  /** Score cards stack in the same order the lanes do, so a card sits near its lane. */
+  /** The singers in lane order. The ranking orders them by score; only a tie falls back to this order. */
   const scoreEntries: ScoreEntry[] = laneLayers.map((layer) => ({
     playerId: layer.playerId,
     micNumber: layer.micNumber,
   }))
 
   const sessionMode = useSessionStore((state) => state.mode)
+  const rankingPlacement = useAppPreferencesStore((state) => state.rankingPlacement)
 
   return (
-    <div className={`${STAGE_GRID_CLASS} pointer-events-none`} data-testid="gameplay-overlay">
+    <div className={`${stageGridClass(rankingPlacement)} pointer-events-none`} data-testid="gameplay-overlay">
       <motion.div
         data-testid="lane-stack"
         data-lane-count={laneLayers.length}
@@ -214,12 +210,10 @@ export function MultiplayerGameplay({ meta, lines, beatPosition, assignedPlayerI
         {laneLayers.map(renderLane)}
       </motion.div>
 
-      <div className={STAGE_SCORE_COLUMN_CELL}>
-        <ScoreColumn entries={scoreEntries} />
-      </div>
-
-      <div className={STAGE_STATUS_CELL}>
-        <MicStatusPill />
+      {/* Down the right edge, or along the bottom with the lanes stretched across
+          the width it used to take (Settings > Graphics > Live ranking). */}
+      <div className={stageRankingCell(rankingPlacement)}>
+        <ScoreColumn entries={scoreEntries} orientation={rankingPlacement === 'bottom' ? 'row' : 'column'} />
       </div>
     </div>
   )

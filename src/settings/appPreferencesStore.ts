@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AppPreferences, MenuMusicMode, MixerChannel, MixerVolumes } from './types'
+import type { AppPreferences, MenuMusicMode, MixerChannel, MixerVolumes, RankingPlacement } from './types'
 
 // Same shape as src/fx/quality/fxSettingsStore.ts: localStorage, no IPC, for
 // the preferences with no other home.
@@ -19,12 +19,16 @@ export const DEFAULT_MIXER_VOLUMES: MixerVolumes = {
 
 export const MENU_MUSIC_MODES: readonly MenuMusicMode[] = ['library', 'builtin', 'off']
 
+export const RANKING_PLACEMENTS: readonly RankingPlacement[] = ['topRight', 'bottom']
+
 const DEFAULT_PREFERENCES: AppPreferences = {
   perfOverlayVisible: false,
   settingsTabId: null,
   mixer: { ...DEFAULT_MIXER_VOLUMES },
   language: null,
   menuMusicMode: 'library',
+  rankingPlacement: 'topRight',
+  groupSongsByArtist: false,
 }
 
 /** Same shape as src/i18n's language codes; anything else stored is treated as "Automatic". */
@@ -38,6 +42,10 @@ function sanitizeMenuMusicMode(value: unknown): MenuMusicMode {
   return MENU_MUSIC_MODES.includes(value as MenuMusicMode) ? (value as MenuMusicMode) : DEFAULT_PREFERENCES.menuMusicMode
 }
 
+function sanitizeRankingPlacement(value: unknown): RankingPlacement {
+  return RANKING_PLACEMENTS.includes(value as RankingPlacement) ? (value as RankingPlacement) : DEFAULT_PREFERENCES.rankingPlacement
+}
+
 interface AppPreferencesState extends AppPreferences {
   setPerfOverlayVisible: (visible: boolean) => void
   setSettingsTabId: (id: string) => void
@@ -47,6 +55,10 @@ interface AppPreferencesState extends AppPreferences {
   setLanguage: (code: string | null) => void
   /** What plays behind the menus. An unknown value is ignored. */
   setMenuMusicMode: (mode: MenuMusicMode) => void
+  /** Where the live ranking shows while singing. An unknown value is ignored. */
+  setRankingPlacement: (placement: RankingPlacement) => void
+  /** The song-selection "Group by artist" box. */
+  setGroupSongsByArtist: (grouped: boolean) => void
 }
 
 function clampUnit(value: unknown, fallback: number): number {
@@ -77,6 +89,9 @@ function readPersisted(): AppPreferences {
       mixer: sanitizeMixer(parsed.mixer),
       language: sanitizeLanguage(parsed.language),
       menuMusicMode: sanitizeMenuMusicMode(parsed.menuMusicMode),
+      rankingPlacement: sanitizeRankingPlacement(parsed.rankingPlacement),
+      groupSongsByArtist:
+        typeof parsed.groupSongsByArtist === 'boolean' ? parsed.groupSongsByArtist : DEFAULT_PREFERENCES.groupSongsByArtist,
     }
   } catch {
     return { ...DEFAULT_PREFERENCES, mixer: { ...DEFAULT_MIXER_VOLUMES } }
@@ -94,8 +109,17 @@ function writePersisted(preferences: AppPreferences): void {
 export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => {
   /** Persist and publish one changed preference, leaving the rest exactly as they are. */
   function update(patch: Partial<AppPreferences>): void {
-    const { perfOverlayVisible, settingsTabId, mixer, language, menuMusicMode } = get()
-    const next: AppPreferences = { perfOverlayVisible, settingsTabId, mixer, language, menuMusicMode, ...patch }
+    const { perfOverlayVisible, settingsTabId, mixer, language, menuMusicMode, rankingPlacement, groupSongsByArtist } = get()
+    const next: AppPreferences = {
+      perfOverlayVisible,
+      settingsTabId,
+      mixer,
+      language,
+      menuMusicMode,
+      rankingPlacement,
+      groupSongsByArtist,
+      ...patch,
+    }
     writePersisted(next)
     set(next)
   }
@@ -119,6 +143,14 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
     setMenuMusicMode: (mode) => {
       if (!MENU_MUSIC_MODES.includes(mode) || get().menuMusicMode === mode) return
       update({ menuMusicMode: mode })
+    },
+    setRankingPlacement: (placement) => {
+      if (!RANKING_PLACEMENTS.includes(placement) || get().rankingPlacement === placement) return
+      update({ rankingPlacement: placement })
+    },
+    setGroupSongsByArtist: (grouped) => {
+      if (typeof grouped !== 'boolean' || get().groupSongsByArtist === grouped) return
+      update({ groupSongsByArtist: grouped })
     },
   }
 })

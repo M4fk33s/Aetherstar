@@ -27,4 +27,11 @@ describe('SongGrid', () => {
     const { rerender } = render(renderGrid({} as LibrarySearchFilters, 'a'))
     expect(() => rerender(renderGrid({ query: 'nothing' } as LibrarySearchFilters, 'b'))).not.toThrow()
   })
+
+  it('does not crash when grouped and empty, or when grouping is switched on and off', () => {
+    const grouped = <SongGrid songs={[]} groups={[]} selectedPath={null} favorites={new Set()} resetKey="g" filters={{}} onSelect={noop} onQuickStart={noop} onHover={noop} />
+    const { rerender } = render(renderGrid({} as LibrarySearchFilters, 'a'))
+    expect(() => rerender(grouped)).not.toThrow()
+    expect(() => rerender(renderGrid({} as LibrarySearchFilters, 'c'))).not.toThrow()
+  })
 })

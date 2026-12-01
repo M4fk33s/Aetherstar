@@ -1,13 +1,17 @@
 // The virtualized song grid: only the rows in view (plus two either side, so a
 // directional press always has a card to land on) exist in the DOM.
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { List, type ListImperativeAPI, type RowComponentProps } from 'react-window'
 import { useT } from '../../i18n'
 import { PRESS_CLASS } from '../../design/motion'
 import { tokens } from '../../design/tokens'
 import type { LibrarySearchFilters, LibrarySong } from '../../library/types'
-import { ACCENT_CYAN, ACCENT_GOLD, FOCUS_OUTLINE_GUTTER, SURFACE, TEXT, mediaUrl, u } from './layout'
+import { ACCENT_CYAN, ACCENT_GOLD, FOCUS_OUTLINE_GUTTER, SURFACE, TEXT, designUnitPx, mediaUrl, u } from './layout'
 import { useSongGridGeometry } from './useSongGridGeometry'
+import { buildGridRows, type ArtistGroup, type GridRow } from './groupByArtist'
+
+/** Height of an artist heading, in design units: the name, a hairline and the air above it that separates two groups. */
+const GROUP_HEADER_UNITS = 64
 
 // "No cover" texture: says "nothing here" without leaving a black hole in the grid.
 const COVER_PLACEHOLDER =
@@ -111,7 +115,7 @@ const SongTile = memo(function SongTile({
 })
 
 interface SongRowProps {
-  songs: LibrarySong[]
+  rows: GridRow[]
   columns: number
   cardPx: number
   gapPx: number
@@ -128,7 +132,7 @@ function SongRow({
   index,
   style,
   ariaAttributes,
-  songs,
+  rows,
   columns,
   cardPx,
   gapPx,
@@ -139,7 +143,17 @@ function SongRow({
   onQuickStart,
   onHover,
 }: RowComponentProps<SongRowProps>) {
-  const start = index * columns
+  const row = rows[index]
+  if (!row) return null
+
+  if (row.kind === 'header') {
+    return (
+      <div style={style} {...ariaAttributes}>
+        <ArtistHeader artist={row.artist} count={row.count} />
+      </div>
+    )
+  }
+
   return (
     <div style={style} {...ariaAttributes}>
       <div
@@ -151,7 +165,7 @@ function SongRow({
           paddingTop: FOCUS_OUTLINE_GUTTER,
         }}
       >
-        {songs.slice(start, start + columns).map((song) => (
+        {row.songs.map((song) => (
           <SongTile
             key={song.path}
             song={song}
@@ -168,8 +182,38 @@ function SongRow({
   )
 }
 
+/**
+ * An artist's heading above their songs, when the list is grouped. Plain text on
+ * a hairline: it is a label for the cards under it, not something to focus.
+ */
+function ArtistHeader({ artist, count }: { artist: string; count: number }) {
+  const t = useT()
+  return (
+    <div
+      className="flex h-full items-end"
+      style={{ paddingInline: FOCUS_OUTLINE_GUTTER, paddingBottom: u(10) }}
+      data-testid="song-group-header"
+    >
+      <div
+        className="flex w-full items-baseline"
+        style={{ gap: u(14), paddingBottom: u(8), borderBottom: `1px solid ${SURFACE.line}` }}
+      >
+        <span role="heading" aria-level={3} className="truncate" style={{ fontSize: u(26), fontWeight: 700, color: TEXT.primary }}>
+          {artist || t('songSelect.group.unknownArtist')}
+        </span>
+        <span style={{ fontSize: u(16), fontWeight: 600, color: TEXT.tertiary }}>{count}</span>
+      </div>
+    </div>
+  )
+}
+
 interface SongGridProps {
   songs: LibrarySong[]
+  /**
+   * The same songs clustered by artist (see groupByArtist.ts), in the order
+   * `songs` lists them. Null: a flat grid with no headings.
+   */
+  groups?: ArtistGroup[] | null
   selectedPath: string | null
   /**
    * Scroll a newly selected card into view (the default). False for a
@@ -189,6 +233,7 @@ interface SongGridProps {
 
 export function SongGrid({
   songs,
+  groups = null,
   selectedPath,
   revealSelected = true,
   favorites,
@@ -204,9 +249,12 @@ export function SongGrid({
   const listRef = useRef<ListImperativeAPI | null>(null)
   const duetLabel = t('songSelect.tile.duet')
 
+  // The rows to draw: cards `columns` to a row, and, when grouped, an artist heading before each group.
+  const { rows, rowOfSong } = useMemo(() => buildGridRows(songs, geometry.columns, groups), [songs, geometry.columns, groups])
+
   const rowProps = useMemo<SongRowProps>(
     () => ({
-      songs,
+      rows,
       columns: geometry.columns,
       cardPx: geometry.cardPx,
       gapPx: geometry.gapPx,
@@ -217,9 +265,16 @@ export function SongGrid({
       onQuickStart,
       onHover,
     }),
-    [songs, geometry, selectedPath, favorites, duetLabel, onSelect, onQuickStart, onHover],
+    [rows, geometry, selectedPath, favorites, duetLabel, onSelect, onQuickStart, onHover],
   )
-  const rowCount = Math.ceil(songs.length / geometry.columns)
+  const rowCount = rows.length
+
+  // A heading is shorter than a row of cards. The geometry hook re-renders this on every resize, so the unit is current.
+  const headerHeightPx = useMemo(() => GROUP_HEADER_UNITS * designUnitPx(), [geometry])
+  const rowHeight = useCallback(
+    (index: number) => (rows[index]?.kind === 'header' ? headerHeightPx : geometry.rowHeightPx),
+    [rows, headerHeightPx, geometry.rowHeightPx],
+  )
 
   // react-window throws for an index outside 0..rowCount-1, e.g. scrolling an
   // empty result list back to the top.
@@ -231,8 +286,7 @@ export function SongGrid({
   }, [resetKey, filters])
 
   // Keep the selected card in view; 'auto' leaves an already-visible card alone.
-  const selectedIndex = selectedPath === null ? -1 : songs.findIndex((song) => song.path === selectedPath)
-  const selectedRow = selectedIndex === -1 ? -1 : Math.floor(selectedIndex / geometry.columns)
+  const selectedRow = selectedPath === null ? -1 : (rowOfSong.get(selectedPath) ?? -1)
   const revealRef = useRef(revealSelected)
   revealRef.current = revealSelected
   useEffect(() => {
@@ -251,7 +305,7 @@ export function SongGrid({
         style={{ height: '100%', overflowY: 'auto' }}
         rowComponent={SongRow}
         rowCount={rowCount}
-        rowHeight={geometry.rowHeightPx}
+        rowHeight={rowHeight}
         rowProps={rowProps}
         overscanCount={2}
         defaultHeight={1080}

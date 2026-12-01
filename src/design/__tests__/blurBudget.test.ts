@@ -141,7 +141,6 @@ describe('backdrop-blur budget', () => {
     // win in the measurements above.
     ['stage/lyrics/LyricBox.tsx'],
     ['game/hud/GameplayHud.tsx'],
-    ['game/hud/MicStatusPill.tsx'],
     ['game/lane/LanePanel.tsx'],
     ['stage/SongInfoCard.tsx'],
   ])('keeps the singer-view surface %s at or under the cap, and never allowlists it', (file) => {

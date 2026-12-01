@@ -470,9 +470,9 @@ export const usePitchStore = create<PitchStoreState>((set, get) => ({
       // Someone tripped over the cable. The device list is the authority on
       // what hardware exists, so any capture whose device is no longer in it is
       // capturing from nothing and has to go: `activeCaptures` is read as "how
-      // many mics are live" (MicStatusPill) and as the gate on the whole
-      // gameplay overlay (Sing), and a leftover entry makes both of them report
-      // a mic that is lying on the floor.
+      // many mics are live" and as the gate on the whole gameplay overlay
+      // (Sing), and a leftover entry makes both of them report a mic that is
+      // lying on the floor.
       const presentDeviceIds = new Set(devices.map((device) => device.id))
       const lostKeys = Object.keys(get().activeCaptures).filter(
         (captureKey) => !presentDeviceIds.has(deviceIdOfCaptureKey(captureKey)),

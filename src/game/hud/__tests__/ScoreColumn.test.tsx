@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { micLabel } from '../../../multiplayer/slots'
 import { ScoreColumn } from '../ScoreColumn'
 import { usePlayersStore } from '../../../players/store'
@@ -13,8 +13,8 @@ import { micRimColor } from '../../../design/tokens'
  * Everything on them is real state pulled from the shared stores -- the score
  * and line verdicts from useScoreStore, the name and avatar from the roster --
  * so the column is only responsible for pairing each
- * singer with the microphone the caller says they are on, and for keeping the
- * caller's order.
+ * singer with the microphone the caller says they are on, and for ordering
+ * them by score as the song goes on.
  */
 describe('ScoreColumn', () => {
   beforeEach(() => {
@@ -52,11 +52,10 @@ describe('ScoreColumn', () => {
   })
 
   /**
-   * The caller stacks these to match the order of the lanes, so a card is
-   * always level-ish with the lane it counts. The column must not re-sort them
-   * by score, roster or anything else.
+   * The column is the live standings: highest score on top, whatever order the
+   * caller lists the singers in. (The caller's order only breaks ties.)
    */
-  it('keeps the caller\'s order rather than re-sorting by score or roster', () => {
+  it('orders the cards by score, highest first, whatever order the caller lists them in', () => {
     render(
       <ScoreColumn
         entries={[
@@ -67,7 +66,81 @@ describe('ScoreColumn', () => {
     )
 
     const cards = screen.getAllByTestId('gameplay-hud')
-    expect(cards.map((node) => node.dataset.slotNumber)).toEqual(['2', '1'])
+    expect(cards.map((node) => node.dataset.slotNumber)).toEqual(['1', '2'])
+    expect(screen.getAllByTestId('score-slot').map((slot) => slot.dataset.rank)).toEqual(['0', '1'])
+  })
+
+  it('keeps the caller\'s order between singers on the same score', () => {
+    useScoreStore.getState().reset({
+      players: [
+        { playerId: 'p1', name: 'Alex', score: 0, combo: 0, rank: 1 },
+        { playerId: 'p2', name: 'Sam', score: 0, combo: 0, rank: 2 },
+      ],
+      combo: 0,
+      rank: ['p1', 'p2'],
+    })
+    render(
+      <ScoreColumn
+        entries={[
+          { playerId: 'p2', micNumber: 2 },
+          { playerId: 'p1', micNumber: 1 },
+        ]}
+      />,
+    )
+
+    expect(screen.getAllByTestId('gameplay-hud').map((node) => node.dataset.slotNumber)).toEqual(['2', '1'])
+  })
+
+  it('re-orders live when a singer overtakes another', () => {
+    render(
+      <ScoreColumn
+        entries={[
+          { playerId: 'p1', micNumber: 1 },
+          { playerId: 'p2', micNumber: 2 },
+        ]}
+      />,
+    )
+    expect(screen.getAllByTestId('gameplay-hud').map((node) => node.dataset.slotNumber)).toEqual(['1', '2'])
+
+    act(() => {
+      useScoreStore.getState().reset({
+        players: [
+          { playerId: 'p1', name: 'Alex', score: 148320, combo: 0, rank: 2 },
+          { playerId: 'p2', name: 'Sam', score: 150000, combo: 0, rank: 1 },
+        ],
+        combo: 0,
+        rank: ['p2', 'p1'],
+      })
+    })
+
+    expect(screen.getAllByTestId('gameplay-hud').map((node) => node.dataset.slotNumber)).toEqual(['2', '1'])
+    expect(screen.getAllByTestId('score-slot').map((slot) => slot.dataset.rank)).toEqual(['0', '1'])
+  })
+
+  it('does not remount a card when it changes place (its state and animation carry on)', () => {
+    render(
+      <ScoreColumn
+        entries={[
+          { playerId: 'p1', micNumber: 1 },
+          { playerId: 'p2', micNumber: 2 },
+        ]}
+      />,
+    )
+    const before = screen.getAllByTestId('gameplay-hud').find((node) => node.dataset.slotNumber === '1')
+
+    act(() => {
+      useScoreStore.getState().reset({
+        players: [
+          { playerId: 'p1', name: 'Alex', score: 1, combo: 0, rank: 2 },
+          { playerId: 'p2', name: 'Sam', score: 2, combo: 0, rank: 1 },
+        ],
+        combo: 0,
+        rank: ['p2', 'p1'],
+      })
+    })
+
+    const after = screen.getAllByTestId('gameplay-hud').find((node) => node.dataset.slotNumber === '1')
+    expect(after).toBe(before)
   })
 
   /**
@@ -144,5 +217,55 @@ describe('ScoreColumn', () => {
     render(<ScoreColumn entries={[{ playerId: 'p1', micNumber: 1 }]} />)
 
     expect(screen.getByTestId('hud-score')).toHaveTextContent('148,320')
+  })
+  describe('as a row along the bottom', () => {
+    const entries = [
+      { playerId: 'p2', micNumber: 2 },
+      { playerId: 'p1', micNumber: 1 },
+    ]
+
+    it('is a column unless asked otherwise', () => {
+      render(<ScoreColumn entries={entries} />)
+      expect(screen.getByTestId('score-column')).toHaveAttribute('data-orientation', 'column')
+    })
+
+    it('lays the cards out in a row, still ordered by score with the leader first', () => {
+      render(<ScoreColumn entries={entries} orientation="row" />)
+
+      expect(screen.getByTestId('score-column')).toHaveAttribute('data-orientation', 'row')
+      expect(screen.getAllByTestId('gameplay-hud').map((node) => node.dataset.slotNumber)).toEqual(['1', '2'])
+      expect(screen.getAllByTestId('score-slot').map((slot) => slot.dataset.rank)).toEqual(['0', '1'])
+    })
+
+    it('gives every card the same width, so the row has one stride', () => {
+      render(<ScoreColumn entries={entries} orientation="row" />)
+
+      const widths = screen.getAllByTestId('score-slot').map((slot) => slot.style.width)
+      expect(widths[0]).not.toBe('')
+      expect(new Set(widths).size).toBe(1)
+    })
+
+    it('draws compact cards, so the strip stays a small part of the screen', () => {
+      render(<ScoreColumn entries={entries} orientation="row" />)
+      // The compact card's score is smaller than the full card's text-3xl.
+      expect(screen.getAllByTestId('hud-score')[0].className).toContain('text-2xl')
+    })
+
+    it('re-orders live in a row too', () => {
+      render(<ScoreColumn entries={[{ playerId: 'p1', micNumber: 1 }, { playerId: 'p2', micNumber: 2 }]} orientation="row" />)
+
+      act(() => {
+        useScoreStore.getState().reset({
+          players: [
+            { playerId: 'p1', name: 'Alex', score: 10, combo: 0, rank: 2 },
+            { playerId: 'p2', name: 'Sam', score: 20, combo: 0, rank: 1 },
+          ],
+          combo: 0,
+          rank: ['p2', 'p1'],
+        })
+      })
+
+      expect(screen.getAllByTestId('gameplay-hud').map((node) => node.dataset.slotNumber)).toEqual(['2', '1'])
+    })
   })
 })

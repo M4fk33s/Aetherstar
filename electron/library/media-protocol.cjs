@@ -1,7 +1,6 @@
 // Restricted protocol that serves local library media under the app's CSP.
 // Only paths under a known library root or the thumbnails dir are served --
 // never an unchecked file:// passthrough.
-const fs = require('node:fs')
 const { protocol } = require('electron')
 const { fileResponse } = require('../media-response.cjs')
 const { resolveRequestedPath, requestUrlToPath, isUnderAnyRoot } = require('../protocols.cjs')
@@ -40,10 +39,9 @@ function createMediaRequestHandler({ getKnownRoots, thumbnailsDir }) {
         return new Response('', { status: 403 })
       }
 
-      if (!fs.existsSync(resolvedPath)) {
-        return new Response('', { status: 404 })
-      }
-
+      // No existsSync here: it was a third blocking filesystem call per request
+      // (after resolveRequestedPath's statSync), and fileResponse's own async
+      // stat already turns a missing file into the same 404 below.
       try {
         return await fileResponse(resolvedPath, request)
       } catch {

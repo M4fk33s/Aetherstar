@@ -17,6 +17,8 @@ import {
 } from './hitFx'
 import { hitSfxGate } from './hitSfxGate'
 import { isGoldenNote } from './noteKindRegistry'
+import { GOLDEN_EMPHASIS } from './burst/burstCurves'
+import { registerBurstAnchor, spawnBurst, useBurstGpuReady, type BurstAnchor } from './burst/burstRenderer'
 
 /** The word outlives its burst by this much, so the last thing to fade is the thing you read. */
 export const HIT_FX_LIFETIME_PADDING_MS = 140
@@ -155,6 +157,15 @@ interface LaneHitFxProps {
 export function LaneHitFx({ playerId, color, laneHeightPx, resolveNoteY, resolveNoteX }: LaneHitFxProps) {
   const reduceMotion = useReducedMotion() ?? false
   const play = useSfx((state) => state.play)
+  // True while the Stage's GPU burst layer is up. Then the sparks, shockwaves
+  // and flashes are drawn there (one instanced draw for every lane), and this
+  // layer renders only the word -- a fraction of the DOM, and none of the
+  // per-burst compositor layers that used to sag the frame rate when many
+  // singers hit at once. False (no WebGL2, context lost, tests): the CSS
+  // bursts below, exactly as before.
+  const gpuReady = useBurstGpuReady()
+  const layerRef = useRef<HTMLDivElement>(null)
+  const anchorRef = useRef<BurstAnchor | null>(null)
 
   const slotsRef = useRef<(SlotHandle | null)[]>([])
   const timersRef = useRef<(ReturnType<typeof setTimeout> | null)[]>([])
@@ -162,10 +173,22 @@ export function LaneHitFx({ playerId, color, laneHeightPx, resolveNoteY, resolve
 
   // Everything the imperative handler needs, kept current without making the
   // handler itself a new function (which would re-subscribe the store).
-  const latestRef = useRef({ playerId, color, laneHeightPx, resolveNoteY, resolveNoteX, reduceMotion, play })
+  const latestRef = useRef({ playerId, color, laneHeightPx, resolveNoteY, resolveNoteX, reduceMotion, play, gpuReady })
   useEffect(() => {
-    latestRef.current = { playerId, color, laneHeightPx, resolveNoteY, resolveNoteX, reduceMotion, play }
+    latestRef.current = { playerId, color, laneHeightPx, resolveNoteY, resolveNoteX, reduceMotion, play, gpuReady }
   })
+
+  // The layer's rectangle is what places a GPU burst on the shared canvas.
+  useEffect(() => {
+    const layer = layerRef.current
+    if (!layer) return
+    const { anchor, release } = registerBurstAnchor(layer)
+    anchorRef.current = anchor
+    return () => {
+      anchorRef.current = null
+      release()
+    }
+  }, [])
 
   const fire = useCallback((event: HitEvent) => {
     const {
@@ -175,6 +198,7 @@ export function LaneHitFx({ playerId, color, laneHeightPx, resolveNoteY, resolve
       resolveNoteX: resolveX,
       reduceMotion: reduced,
       play: playSfx,
+      gpuReady: gpu,
     } =
       latestRef.current
 
@@ -215,10 +239,36 @@ export function LaneHitFx({ playerId, color, laneHeightPx, resolveNoteY, resolve
     // is no run count to show and no combo "heat" to glow with.
     handle.word.textContent = hitLabelFor(event.tier, golden)
 
+    // The GPU layer owns the sparks, rings and flashes when it is up. A reduced
+    // motion player gets none of them either way, so this is the whole branch.
+    const anchor = anchorRef.current
+    let drawnOnGpu = false
+    if (gpu && anchor) {
+      drawnOnGpu = true
+      if (!reduced) {
+        const hitColor = golden ? GOLDEN_COLOR : TIER_COLOR[event.tier]
+        const xPercent = Number.parseFloat(slot.style.left)
+        const spawned = spawnBurst({
+          anchor,
+          xPercent: Number.isFinite(xPercent) ? xPercent : PLAYHEAD_OFFSET_PERCENT,
+          yPx: y,
+          hitColor,
+          sparkColor: golden ? GOLDEN_COLOR : sparkColor,
+          bloomPx: burstBloomPx(laneHeight, event.tier, golden),
+          durationMs: burstDurationMs(event.tier, golden),
+          emphasis: golden ? GOLDEN_EMPHASIS : 1,
+          golden,
+          particleCount,
+        })
+        // The layer went away between renders: fall through to the DOM sparks, if this slot has any.
+        drawnOnGpu = spawned
+      }
+    }
+
     // Only rewritten when the count actually changes: consecutive hits of the
     // same tier -- overwhelmingly the common case in a run -- touch no
     // particle styles at all.
-    if (handle.visibleParticles !== particleCount) {
+    if (!drawnOnGpu && handle.particles.length > 0 && handle.visibleParticles !== particleCount) {
       const from = Math.min(handle.visibleParticles, particleCount)
       const to = Math.max(handle.visibleParticles, particleCount)
       for (let index = from; index < to; index += 1) {
@@ -270,7 +320,9 @@ export function LaneHitFx({ playerId, color, laneHeightPx, resolveNoteY, resolve
 
   return (
     <div
+      ref={layerRef}
       data-testid="lane-hit-fx"
+      data-gl={gpuReady ? 'true' : undefined}
       aria-hidden="true"
       className="ae-hit-layer pointer-events-none absolute inset-0"
       style={{
@@ -293,8 +345,8 @@ export function LaneHitFx({ playerId, color, laneHeightPx, resolveNoteY, resolve
           className="ae-hit-slot absolute"
           style={{ left: `${PLAYHEAD_OFFSET_PERCENT}%`, top: 0 }}
         >
-          <span aria-hidden className="ae-hit-ring" />
-          {BURST_PARTICLES.map((particle) => (
+          {!gpuReady && <span aria-hidden className="ae-hit-ring" />}
+          {!gpuReady && BURST_PARTICLES.map((particle) => (
             <span
               key={particle.id}
               data-testid="hit-fx-particle"

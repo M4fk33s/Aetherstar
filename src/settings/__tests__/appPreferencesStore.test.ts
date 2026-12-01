@@ -34,6 +34,8 @@ describe('useAppPreferencesStore', () => {
       mixer: FULL_MIXER,
       language: null,
       menuMusicMode: 'library',
+      rankingPlacement: 'topRight',
+      groupSongsByArtist: false,
     })
   })
 
@@ -60,6 +62,58 @@ describe('useAppPreferencesStore', () => {
 
       useAppPreferencesStore.getState().setMenuMusicMode('loud' as never)
       expect(useAppPreferencesStore.getState().menuMusicMode).toBe('library')
+    })
+  })
+
+  describe('ranking placement', () => {
+    it('defaults to the top right, where the column has always been', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      expect(useAppPreferencesStore.getState().rankingPlacement).toBe('topRight')
+    })
+
+    it('persists a change and reads it back on reload', async () => {
+      const first = await import('../appPreferencesStore')
+      first.useAppPreferencesStore.getState().setRankingPlacement('bottom')
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).rankingPlacement).toBe('bottom')
+
+      vi.resetModules()
+      const second = await import('../appPreferencesStore')
+      expect(second.useAppPreferencesStore.getState().rankingPlacement).toBe('bottom')
+    })
+
+    it('ignores an unknown placement, stored or set', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ rankingPlacement: 'left' }))
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      expect(useAppPreferencesStore.getState().rankingPlacement).toBe('topRight')
+
+      useAppPreferencesStore.getState().setRankingPlacement('middle' as never)
+      expect(useAppPreferencesStore.getState().rankingPlacement).toBe('topRight')
+    })
+  })
+
+  describe('group songs by artist', () => {
+    it('is off until someone ticks the box', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      expect(useAppPreferencesStore.getState().groupSongsByArtist).toBe(false)
+    })
+
+    it('persists a change and reads it back on reload', async () => {
+      const first = await import('../appPreferencesStore')
+      first.useAppPreferencesStore.getState().setGroupSongsByArtist(true)
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).groupSongsByArtist).toBe(true)
+
+      vi.resetModules()
+      const second = await import('../appPreferencesStore')
+      expect(second.useAppPreferencesStore.getState().groupSongsByArtist).toBe(true)
+    })
+
+    it('ignores anything that is not a boolean, stored or set', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ groupSongsByArtist: 'yes' }))
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      expect(useAppPreferencesStore.getState().groupSongsByArtist).toBe(false)
+
+      useAppPreferencesStore.getState().setGroupSongsByArtist(1 as never)
+      expect(useAppPreferencesStore.getState().groupSongsByArtist).toBe(false)
     })
   })
 

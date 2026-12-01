@@ -14,6 +14,9 @@ interface ShortcutBarProps {
   isReindexing: boolean
   scanProgress: Record<string, ScanProgress>
   indexedCount: number
+  /** The "Group by artist" box: whether the grid clusters songs under a heading per artist. */
+  groupByArtist: boolean
+  onToggleGroupByArtist: () => void
   onSearch: (filters: LibrarySearchFilters) => void
   onShuffle: () => void
   onRefresh: () => void
@@ -62,6 +65,8 @@ export function ShortcutBar({
   isReindexing,
   scanProgress,
   indexedCount,
+  groupByArtist,
+  onToggleGroupByArtist,
   onSearch,
   onShuffle,
   onRefresh,
@@ -112,6 +117,38 @@ export function ShortcutBar({
           style={sort !== 'artist' ? filterChipActiveStyle : filterChipStyle}
         >
           {t('songSelect.sort.label', { order: t(SORT_LABEL_KEYS[sort]) })}
+        </button>
+        {/* A box, not a chip that cycles: it is a way of looking at the list rather than a filter,
+            and a ticked box reads as "stays on". A real checkbox role, so a screen reader and the
+            gamepad's focus both treat it as one. */}
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={groupByArtist}
+          data-testid="group-by-artist-checkbox"
+          onClick={() => {
+            playSfx('click')
+            onToggleGroupByArtist()
+          }}
+          className="flex items-center"
+          style={{ ...(groupByArtist ? filterChipActiveStyle : filterChipStyle), gap: u(10) }}
+        >
+          <span
+            aria-hidden="true"
+            className="flex shrink-0 items-center justify-center"
+            style={{
+              width: u(20),
+              height: u(20),
+              borderRadius: u(5),
+              border: '2px solid currentColor',
+              fontSize: u(15),
+              fontWeight: 800,
+              lineHeight: 1,
+            }}
+          >
+            {groupByArtist ? '\u2713' : ''}
+          </span>
+          {t('songSelect.group.checkbox')}
         </button>
         {/* Only offered when there is a choice to make. */}
         {(languages.length > 1 || filters.language) && (

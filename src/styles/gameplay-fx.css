@@ -489,6 +489,14 @@
   }
 }
 
+/* GPU burst mode (src/game/effects/burst). While the Stage's canvas is up it
+   draws the bloom and the golden starburst along with the sparks and rings, so
+   the slot's own pseudo-elements must not draw them a second time. */
+.ae-hit-layer[data-gl='true'] .ae-hit-slot::before,
+.ae-hit-layer[data-gl='true'] .ae-hit-slot::after {
+  content: none !important;
+}
+
 /* Reduced Motion. HIG Accessibility asks for motion to be *replaced*, not
    slowed -- so the burst and the shockwave are gone outright, and the word
    simply appears, holds, and goes. The player still learns what they hit, from

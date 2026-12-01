@@ -5,6 +5,14 @@ interface AmbientFallbackProps {
   backgroundUrl?: string | null
   /** The cover art: blurred and slowly panned behind the lyrics when there is no background. */
   coverUrl: string | null
+  /**
+   * True once a video is painting over this layer. It stays in the DOM (it is
+   * the instant fallback if the video fails or is swapped) but is not painted:
+   * a blurred, Ken-Burns-panned full-screen image is a full-screen filter pass
+   * per frame, which is pure waste -- and on a 4K audience display, a
+   * noticeable one -- beneath a video that covers all of it.
+   */
+  hidden?: boolean
 }
 
 /**
@@ -29,7 +37,7 @@ const AMBIENT_GRADIENT = [
  * Each image that fails to load hands over to the next, so a stale tag never
  * leaves the stage black.
  */
-export function AmbientFallback({ backgroundUrl = null, coverUrl }: AmbientFallbackProps) {
+export function AmbientFallback({ backgroundUrl = null, coverUrl, hidden = false }: AmbientFallbackProps) {
   // Remembered per URL, so a new song's images get their own chance.
   const [failedUrls, setFailedUrls] = useState<ReadonlySet<string>>(() => new Set())
   const markFailed = (url: string) => setFailedUrls((previous) => new Set(previous).add(url))
@@ -38,7 +46,10 @@ export function AmbientFallback({ backgroundUrl = null, coverUrl }: AmbientFallb
   const showCover = !showBackground && Boolean(coverUrl) && !failedUrls.has(coverUrl!)
 
   return (
-    <div className="absolute inset-0 overflow-hidden" style={{ background: AMBIENT_GRADIENT }}>
+    <div
+      className="absolute inset-0 overflow-hidden"
+      style={{ background: AMBIENT_GRADIENT, visibility: hidden ? 'hidden' : undefined }}
+    >
       {showBackground ? (
         <>
           <img

@@ -6,7 +6,8 @@ import { useLaneColorsStore } from '../multiplayer/laneColors'
 import { logSongLoad, logSongLoadError } from '../diagnostics/log'
 import { Countdown } from './countdown/Countdown'
 import { countdownSecondsAt, firstNoteMs } from './countdown/secondsUntilGap'
-import { STAGE_GRID_CLASS, STAGE_LYRIC_CELL, STAGE_SONG_CARD_CELL } from './layout'
+import { STAGE_LYRIC_CELL, STAGE_SONG_CARD_CELL, stageGridClass } from './layout'
+import { useAppPreferencesStore } from '../settings/appPreferencesStore'
 import { ClockLyrics } from './lyrics/ClockLyrics'
 import { isDuetChart } from './lyrics/duetParts'
 import { LyricBox } from './lyrics/LyricBox'
@@ -20,6 +21,7 @@ import { playFromClock, useStagePauseControl } from './pause/useStagePauseContro
 import { StageClockContext, type StageClockContextValue } from './timing/StageClockContext'
 import { useStageClock } from './timing/useStageClock'
 import { videoSeekTargetSec, videoTargetMs } from './timing/driftCorrection'
+import { BurstCanvasLayer } from '../game/effects/burst/BurstCanvasLayer'
 
 /**
  * Transport control over a mounted stage, for a player (the jukebox) rather
@@ -277,6 +279,9 @@ export function Stage({ chart, sourceDir, overlay, onEnded, skipLeadIn = false, 
 
   const clock = useStageClock({ audioRef, videoRef, meta: chart.meta, lines: chart.lines })
 
+  // The overlay reads the same setting for its half of the grid: the two must agree on every row.
+  const rankingPlacement = useAppPreferencesStore((state) => state.rankingPlacement)
+
   useStagePauseControl({ audioRef, vocalStemRef, videoRef, videoGapMs: (videoGap ?? 0) * 1000, startedRef })
 
   /**
@@ -424,7 +429,7 @@ export function Stage({ chart, sourceDir, overlay, onEnded, skipLeadIn = false, 
 
         {/* Stage's half of the singer-view grid (the overlay draws the other
             half into the same grid, see ./layout.ts). Never takes pointer events. */}
-        <div className={`${STAGE_GRID_CLASS} pointer-events-none`} style={chromeStyle}>
+        <div className={`${stageGridClass(rankingPlacement)} pointer-events-none`} style={chromeStyle}>
           {showSongCard && (
             <div className={STAGE_SONG_CARD_CELL}>
               <SongInfoCard meta={chart.meta} coverUrl={resolveCoverUrl(sourceDir, chart.meta)} audioRef={audioRef} />
@@ -443,6 +448,9 @@ export function Stage({ chart, sourceDir, overlay, onEnded, skipLeadIn = false, 
         </div>
 
         {overlayNode}
+
+        {/* Every lane's hit bursts, drawn in one pass (see game/effects/burst). */}
+        <BurstCanvasLayer />
 
         {/* After the overlay so the 3-2-1 sits in front of the note lanes. */}
         {!skipLeadIn && <StageCountdownLayer audioRef={audioRef} targetMs={countdownTargetMs} />}
