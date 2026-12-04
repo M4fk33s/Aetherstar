@@ -122,7 +122,9 @@ function send(state: AudienceState): void {
 
 /** The mics on offer tonight, so the numbers the audience reads match the ones the host drew. */
 function claimable(): number[] {
-  return claimableMicNumbers(useMicSlotStore.getState().slots)
+  const { slots, pinnedSlots } = useMicSlotStore.getState()
+  // Pinned mics too: a singer whose mic was taken during selection keeps their number on the audience display.
+  return claimableMicNumbers(slots, pinnedSlots)
 }
 
 function singerFromPlayerId(playerId: string, micNumber: number): AudienceSinger {

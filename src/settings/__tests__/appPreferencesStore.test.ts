@@ -36,6 +36,7 @@ describe('useAppPreferencesStore', () => {
       menuMusicMode: 'library',
       rankingPlacement: 'topRight',
       groupSongsByArtist: false,
+      micLinkHoldSeconds: 3,
     })
   })
 
@@ -114,6 +115,61 @@ describe('useAppPreferencesStore', () => {
 
       useAppPreferencesStore.getState().setGroupSongsByArtist(1 as never)
       expect(useAppPreferencesStore.getState().groupSongsByArtist).toBe(false)
+    })
+  })
+
+  describe('mic link hold time', () => {
+    it('defaults to three seconds', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(3)
+    })
+
+    it('persists a change and reads it back on reload', async () => {
+      const first = await import('../appPreferencesStore')
+      first.useAppPreferencesStore.getState().setMicLinkHoldSeconds(4.5)
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).micLinkHoldSeconds).toBe(4.5)
+
+      vi.resetModules()
+      const second = await import('../appPreferencesStore')
+      expect(second.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(4.5)
+    })
+
+    it('stays between one and five seconds, however far it is pushed', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+
+      useAppPreferencesStore.getState().setMicLinkHoldSeconds(0)
+      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(1)
+
+      useAppPreferencesStore.getState().setMicLinkHoldSeconds(60)
+      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(5)
+    })
+
+    it('snaps to the slider\'s half-second steps', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+
+      useAppPreferencesStore.getState().setMicLinkHoldSeconds(2.3)
+      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(2.5)
+    })
+
+    it('ignores a value that is not a number, rather than resetting the setting', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      useAppPreferencesStore.getState().setMicLinkHoldSeconds(4)
+
+      useAppPreferencesStore.getState().setMicLinkHoldSeconds(Number.NaN)
+      useAppPreferencesStore.getState().setMicLinkHoldSeconds('2' as never)
+
+      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(4)
+    })
+
+    it('falls back to the default for a damaged stored value, and clamps one that is out of range', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ micLinkHoldSeconds: 'long' }))
+      const first = await import('../appPreferencesStore')
+      expect(first.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(3)
+
+      vi.resetModules()
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ micLinkHoldSeconds: 0.1 }))
+      const second = await import('../appPreferencesStore')
+      expect(second.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(1)
     })
   })
 

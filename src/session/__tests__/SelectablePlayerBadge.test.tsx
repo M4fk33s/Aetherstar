@@ -1,6 +1,6 @@
 import { act, render, screen, fireEvent } from '@testing-library/react'
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { SelectablePlayerBadge } from '../SelectablePlayerBadge'
+import { SelectablePlayerBadge, micRowHeightFor } from '../SelectablePlayerBadge'
 import { MIC_RIM_COLORS } from '../../design/tokens'
 import { BORDER_RADIUS_PERCENT } from '../../players/PlayerBadge'
 import { usePitchStore } from '../../audio/pitchStore'
@@ -60,13 +60,13 @@ describe('SelectablePlayerBadge mic identity', () => {
   it('names the mic in readable text, not colour alone', () => {
     renderBadge({ micNumber: 3 })
 
-    expect(screen.getByTestId('mic-number-badge')).toHaveTextContent(/^mic 3$/i)
+    expect(screen.getByTestId('mic-number-badge')).toHaveTextContent(/^player 3\s*\u{1F3A4}$/iu)
   })
 
   it('reads the mic number out as part of the accessible name', () => {
     renderBadge({ micNumber: 3 })
 
-    expect(screen.getByRole('button', { name: /alex.*mic 3/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /alex.*player 3/i })).toBeInTheDocument()
   })
 
   it('shows no mic badge until the player is picked', () => {
@@ -270,5 +270,133 @@ describe('SelectablePlayerBadge mic level rim', () => {
     setCaptures({ 'mic-a': capture(0.5) })
     expect(screen.getByTestId('badge-rim').style.borderWidth).toBe(before)
     expect(screen.getByTestId('selectable-player-badge').style.width).toBe('190px')
+  })
+})
+
+/**
+ * The label above a picked player is a button: press it and sing, and the app
+ * links the microphone you sing into to this player (useMicBinding).
+ */
+describe('SelectablePlayerBadge mic linking', () => {
+  it('says "Player N" followed by a microphone, as a button, once picked', () => {
+    renderBadge({ micNumber: 2, onBindMic: () => {} })
+
+    const button = screen.getByRole('button', { name: /link a microphone to player 2/i })
+    expect(button).toHaveTextContent(/^Player 2\s*\u{1F3A4}$/u)
+    expect(button).toBe(screen.getByTestId('mic-number-badge'))
+  })
+
+  it('is plain text, not a button, when nothing is listening for presses', () => {
+    renderBadge({ micNumber: 2 })
+
+    expect(screen.getByTestId('mic-number-badge').tagName).not.toBe('BUTTON')
+    expect(screen.queryByRole('button', { name: /link a microphone/i })).not.toBeInTheDocument()
+  })
+
+  it('has no button on a player nobody has picked', () => {
+    renderBadge({ micNumber: null, onBindMic: () => {} })
+
+    expect(screen.queryByRole('button', { name: /link a microphone/i })).not.toBeInTheDocument()
+  })
+
+  it('links the mic when pressed, without also toggling the player', () => {
+    const onBindMic = vi.fn()
+    const onClick = vi.fn()
+    renderBadge({ micNumber: 2, onBindMic, onClick })
+
+    fireEvent.click(screen.getByRole('button', { name: /link a microphone to player 2/i }))
+
+    expect(onBindMic).toHaveBeenCalledTimes(1)
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('does not nest one button in another: the card and the mic button are siblings', () => {
+    renderBadge({ micNumber: 2, onBindMic: () => {} })
+
+    const card = screen.getByTestId('selectable-player-badge')
+    expect(card.querySelector('button')).toBeNull()
+    expect(card.closest('button')).toBe(card)
+  })
+
+  it('shows the time left to sing while it listens, and reads out what to do', () => {
+    renderBadge({ micNumber: 2, onBindMic: () => {}, bindListening: true, bindSecondsLeft: 7 })
+
+    const button = screen.getByTestId('mic-number-badge')
+    expect(button).toHaveTextContent('Sing\u2026 7')
+    expect(button).toHaveAttribute('data-listening', 'true')
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toHaveAccessibleName(/sing a steady note/i)
+  })
+
+  it('says it is listening before the inputs have opened, when there is no countdown yet', () => {
+    renderBadge({ micNumber: 2, onBindMic: () => {}, bindListening: true, bindSecondsLeft: null })
+
+    expect(screen.getByTestId('mic-number-badge')).toHaveTextContent('Listening\u2026')
+  })
+
+  it('is hollow when the mic has no input, so "no microphone" is visible', () => {
+    renderBadge({ micNumber: 2, onBindMic: () => {}, micBound: false })
+
+    const button = screen.getByTestId('mic-number-badge')
+    expect(button).toHaveAttribute('data-bound', 'false')
+    expect(button.style.background).toBe('transparent')
+    expect(button.style.border).toContain('dashed')
+  })
+
+  it('is filled when the mic has an input', () => {
+    renderBadge({ micNumber: 2, onBindMic: () => {}, micBound: true })
+
+    const button = screen.getByTestId('mic-number-badge')
+    expect(button).toHaveAttribute('data-bound', 'true')
+    expect(button.style.background).not.toBe('transparent')
+  })
+
+  it('is a comfortable press target: as wide as the avatar and at least 34px tall', () => {
+    renderBadge({ micNumber: 2, onBindMic: () => {}, size: 190 })
+
+    const button = screen.getByTestId('mic-number-badge')
+    expect(button.style.width).toBe('100%')
+    expect(Number.parseFloat(button.style.minHeight)).toBeGreaterThanOrEqual(34)
+  })
+
+  it('keeps the badge\'s footprint when picked: the row above the avatar is reserved either way', () => {
+    const { rerender } = renderBadge({ micNumber: null, size: 190 })
+    const rowBefore = screen.getByTestId('mic-badge-row').style.minHeight
+    const cellBefore = screen.getByTestId('selectable-player-cell').style.width
+
+    rerender(<SelectablePlayerBadge name="Alex" avatarUrl="" micNumber={2} size={190} onClick={() => {}} onBindMic={() => {}} />)
+
+    expect(screen.getByTestId('mic-badge-row').style.minHeight).toBe(rowBefore)
+    expect(screen.getByTestId('selectable-player-cell').style.width).toBe(cellBefore)
+    expect(cellBefore).toBe('190px')
+  })
+
+  it('grows its row with the badge, never below the label it replaced', () => {
+    expect(micRowHeightFor(96)).toBeGreaterThanOrEqual(34)
+    expect(micRowHeightFor(380)).toBeGreaterThan(micRowHeightFor(190))
+  })
+
+  /**
+   * Reported from a real party: the text "return (" showed above a player's name.
+   * It was a stray line of code left in the markup, which React draws as text.
+   * Whatever the badge shows must be exactly its label, its initials and the
+   * name -- nothing else.
+   */
+  it('shows nothing but the label, the initials and the name', () => {
+    renderBadge({ micNumber: 2, onBindMic: () => {} })
+
+    expect(screen.getByTestId('selectable-player-cell').textContent).toBe('Player 2 \u{1F3A4}ALAlex')
+  })
+
+  it('shows nothing but the initials and the name when nobody has picked the player', () => {
+    renderBadge({ micNumber: null, onBindMic: () => {} })
+
+    expect(screen.getByTestId('selectable-player-cell').textContent).toBe('ALAlex')
+  })
+
+  it('shows nothing stray beside the plain label either', () => {
+    renderBadge({ micNumber: 2 })
+
+    expect(screen.getByTestId('selectable-player-cell').textContent).toBe('Player 2 \u{1F3A4}ALAlex')
   })
 })

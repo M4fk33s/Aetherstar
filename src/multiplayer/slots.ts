@@ -47,10 +47,20 @@ export function captureKeyOf(deviceId: string, channelIndex: number): string {
  * let anyone sing until they have visited Settings would be a worse answer than
  * the single-microphone default the app already falls back to during gameplay.
  * So an empty rig offers all eight, exactly as the pick-order model did.
+ *
+ * `pinned` are mics a picked singer is *holding* whose input has just been
+ * taken away (another singer linked their microphone to it on the Player
+ * Selection screen). They stay claimable, in their place in the order, so the
+ * singer keeps their number while they link a new input; without it the
+ * numbers of everyone behind them would shift, and the next singer would be
+ * handed this one's microphone.
  */
-export function claimableMicNumbers(slots: MicSlot[]): number[] {
-  const configured = slots.filter(isConfigured).map((slot) => slot.slotNumber)
-  if (configured.length > 0) return [...configured].sort((a, b) => a - b)
+export function claimableMicNumbers(slots: MicSlot[], pinned: readonly number[] = []): number[] {
+  const numbers = new Set(slots.filter(isConfigured).map((slot) => slot.slotNumber))
+  for (const pin of pinned) {
+    if (Number.isInteger(pin) && pin >= 1 && pin <= MAX_MICS) numbers.add(pin)
+  }
+  if (numbers.size > 0) return [...numbers].sort((a, b) => a - b)
   return Array.from({ length: MAX_MICS }, (_, index) => index + 1)
 }
 

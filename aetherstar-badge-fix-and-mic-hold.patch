@@ -1,0 +1,592 @@
+diff -ruN a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md	2026-12-03 21:41:34.807678899 +0000
++++ b/CHANGELOG.md	2026-12-03 21:41:35.043800584 +0000
+@@ -24,6 +24,12 @@
+   A short message in the middle of the screen says which microphone went to which player. If
+   another player was using that microphone, they lose it and have to link a new one; Start
+   waits until they have.
++- A setting (Settings > Audio & Mics > Microphone selection) for how long that note has to be
++  held: between 1 and 5 seconds, 3 by default.
++
++### Fixed
++
++- A stray "return (" showed above the player names on the player selection screen.
+ 
+ ### Changed
+ 
+diff -ruN a/languages/de.txt b/languages/de.txt
+--- a/languages/de.txt	2026-12-03 21:41:34.820953992 +0000
++++ b/languages/de.txt	2026-12-03 21:41:35.107264354 +0000
+@@ -61,6 +61,11 @@
+ settings.monitor.level.description = Wenn es pfeift, dreh runter oder geh mit dem Mikro weiter weg von den Boxen.
+ settings.monitor.level.disabled = Schalte „Mikros über die Boxen“ ein, um die Lautstärke einzustellen.
+ 
++settings.micLink.title = Mikrofonauswahl
++settings.micLink.hold.label = Tonlänge
++settings.micLink.hold.description = Wie lange ein gleichmäßiger Ton gehalten werden muss, um auf dem Spielerauswahl-Bildschirm ein Mikro zu verknüpfen.
++settings.micLink.hold.value = {seconds} s
++
+ # --- Einstellungen > Song-Ordner ---------------------------------------------
+ settings.library.title = Song-Ordner
+ settings.library.rescan = Neu einlesen
+@@ -437,7 +442,7 @@
+ assign.bind.linked = {player} nutzt jetzt {mic}
+ assign.bind.cleared = Verknüpfe ein neues Mikro für {players}.
+ assign.bind.none = Kein gleichmäßiger Ton gehört
+-assign.bind.noneHint = Halte 3 Sekunden lang einen Ton, nah am Mikro.
++assign.bind.noneHint = Halte {seconds} s lang einen gleichmäßigen Ton, nah am Mikro.
+ assign.bind.needsLink = Zuerst ein Mikro verknüpfen: {players}
+ assign.difficulty.label = Schwierigkeit für {name}
+ assign.difficulty.easy = Leicht
+diff -ruN a/languages/en.txt b/languages/en.txt
+--- a/languages/en.txt	2026-12-03 21:41:34.821103834 +0000
++++ b/languages/en.txt	2026-12-03 21:41:35.107431154 +0000
+@@ -88,6 +88,12 @@
+ settings.monitor.level.description = If you hear whistling, turn this down or move the mic away from the speakers.
+ settings.monitor.level.disabled = Turn on "Hear the microphones" to set how loud they are.
+ 
++settings.micLink.title = Microphone selection
++settings.micLink.hold.label = Note length
++settings.micLink.hold.description = How long a steady note has to be held to link a microphone on the player selection screen.
++# {seconds} is the note length, e.g. 3 or 2.5.
++settings.micLink.hold.value = {seconds} s
++
+ # --- Settings > Song Folders -------------------------------------------------
+ settings.library.title = Song folders
+ settings.library.rescan = Rescan
+@@ -506,7 +512,7 @@
+ # {players} is a list of players who lost their microphone to that one, e.g. "Player 1, Player 3".
+ assign.bind.cleared = Link a new microphone for {players}.
+ assign.bind.none = No steady note heard
+-assign.bind.noneHint = Hold one note for 3 seconds, close to your microphone.
++assign.bind.noneHint = Hold one steady note for {seconds} s, close to your microphone.
+ # Shown by Start when a picked singer has had their microphone taken and not linked a new one.
+ assign.bind.needsLink = Link a microphone first: {players}
+ assign.difficulty.label = Difficulty for {name}
+diff -ruN a/src/session/MicBindNotice.tsx b/src/session/MicBindNotice.tsx
+--- a/src/session/MicBindNotice.tsx	2026-12-03 21:41:34.853518661 +0000
++++ b/src/session/MicBindNotice.tsx	2026-12-03 21:41:35.314781841 +0000
+@@ -56,7 +56,9 @@
+               ) : (
+                 <>
+                   <p className="text-2xl font-bold text-[var(--ae-text-primary)]">{t('assign.bind.none')}</p>
+-                  <p className="mt-2 text-base font-semibold text-[var(--ae-text-secondary)]">{t('assign.bind.noneHint')}</p>
++                  <p className="mt-2 text-base font-semibold text-[var(--ae-text-secondary)]">
++                    {t('assign.bind.noneHint', { seconds: String(notice.holdSeconds) })}
++                  </p>
+                 </>
+               )}
+             </Panel>
+diff -ruN a/src/session/SelectablePlayerBadge.tsx b/src/session/SelectablePlayerBadge.tsx
+--- a/src/session/SelectablePlayerBadge.tsx	2026-12-03 21:41:34.850053828 +0000
++++ b/src/session/SelectablePlayerBadge.tsx	2026-12-03 21:41:35.312499741 +0000
+@@ -148,7 +148,6 @@
+           ))}
+       </span>
+ 
+-  return (
+       <motion.button
+         type="button"
+         data-testid="selectable-player-badge"
+diff -ruN a/src/session/__tests__/MicBindNotice.test.tsx b/src/session/__tests__/MicBindNotice.test.tsx
+--- a/src/session/__tests__/MicBindNotice.test.tsx	2026-12-03 21:41:34.853376026 +0000
++++ b/src/session/__tests__/MicBindNotice.test.tsx	2026-12-03 21:41:35.314703426 +0000
+@@ -27,14 +27,20 @@
+   })
+ 
+   it('says when no steady note was heard, and what to do', () => {
+-    render(<MicBindNotice notice={{ id: 1, kind: 'none', playerNumber: 2 }} />)
++    render(<MicBindNotice notice={{ id: 1, kind: 'none', playerNumber: 2, holdSeconds: 3 }} />)
+ 
+     expect(screen.getByTestId('mic-bind-notice')).toHaveTextContent('No steady note heard')
+-    expect(screen.getByTestId('mic-bind-notice')).toHaveTextContent(/hold one note for 3 seconds/i)
++    expect(screen.getByTestId('mic-bind-notice')).toHaveTextContent(/hold one steady note for 3 s/i)
++  })
++
++  it('says how long to hold the note according to Settings', () => {
++    render(<MicBindNotice notice={{ id: 1, kind: 'none', playerNumber: 2, holdSeconds: 4.5 }} />)
++
++    expect(screen.getByTestId('mic-bind-notice')).toHaveTextContent(/hold one steady note for 4\.5 s/i)
+   })
+ 
+   it('is announced politely and takes no input, so it never gets in the way of a microphone in the other hand', () => {
+-    render(<MicBindNotice notice={{ id: 1, kind: 'none', playerNumber: 2 }} />)
++    render(<MicBindNotice notice={{ id: 1, kind: 'none', playerNumber: 2, holdSeconds: 3 }} />)
+ 
+     expect(screen.getByRole('status')).toBeInTheDocument()
+     expect(screen.getByTestId('mic-bind-notice-layer').className).toContain('pointer-events-none')
+diff -ruN a/src/session/__tests__/SelectablePlayerBadge.test.tsx b/src/session/__tests__/SelectablePlayerBadge.test.tsx
+--- a/src/session/__tests__/SelectablePlayerBadge.test.tsx	2026-12-03 21:41:34.852226149 +0000
++++ b/src/session/__tests__/SelectablePlayerBadge.test.tsx	2026-12-03 21:41:35.313503171 +0000
+@@ -375,4 +375,28 @@
+     expect(micRowHeightFor(96)).toBeGreaterThanOrEqual(34)
+     expect(micRowHeightFor(380)).toBeGreaterThan(micRowHeightFor(190))
+   })
++
++  /**
++   * Reported from a real party: the text "return (" showed above a player's name.
++   * It was a stray line of code left in the markup, which React draws as text.
++   * Whatever the badge shows must be exactly its label, its initials and the
++   * name -- nothing else.
++   */
++  it('shows nothing but the label, the initials and the name', () => {
++    renderBadge({ micNumber: 2, onBindMic: () => {} })
++
++    expect(screen.getByTestId('selectable-player-cell').textContent).toBe('Player 2 \u{1F3A4}ALAlex')
++  })
++
++  it('shows nothing but the initials and the name when nobody has picked the player', () => {
++    renderBadge({ micNumber: null, onBindMic: () => {} })
++
++    expect(screen.getByTestId('selectable-player-cell').textContent).toBe('ALAlex')
++  })
++
++  it('shows nothing stray beside the plain label either', () => {
++    renderBadge({ micNumber: 2 })
++
++    expect(screen.getByTestId('selectable-player-cell').textContent).toBe('Player 2 \u{1F3A4}ALAlex')
++  })
+ })
+diff -ruN a/src/session/__tests__/useMicBinding.test.tsx b/src/session/__tests__/useMicBinding.test.tsx
+--- a/src/session/__tests__/useMicBinding.test.tsx	2026-12-03 21:41:34.853336374 +0000
++++ b/src/session/__tests__/useMicBinding.test.tsx	2026-12-03 21:41:35.314666480 +0000
+@@ -3,6 +3,7 @@
+ import { NOTICE_MS, micDisplayName, useMicBinding } from '../useMicBinding'
+ import { usePitchStore } from '../../audio/pitchStore'
+ import { useMicSlotStore } from '../../multiplayer/store'
++import { useAppPreferencesStore } from '../../settings/appPreferencesStore'
+ import { listenForSteadyTone, releaseListenedInput, type InputCandidate, type ListenOptions, type ListenResult } from '../../multiplayer/micBinding'
+ 
+ vi.mock('../../multiplayer/micBinding', async (importOriginal) => {
+@@ -51,6 +52,7 @@
+     refreshDevices: vi.fn(async () => {}),
+   })
+   useMicSlotStore.setState({ bindSlotToInput: bind })
++  useAppPreferencesStore.setState({ micLinkHoldSeconds: 3 })
+ })
+ 
+ afterEach(() => {
+@@ -81,6 +83,54 @@
+     expect(options.signal?.aborted).toBe(false)
+   })
+ 
++  describe('how long the note has to be held (Settings)', () => {
++    it('asks for three seconds by default', async () => {
++      listen.mockReturnValue(new Promise(() => {}))
++      const { result } = renderHook(() => useMicBinding([1]))
++
++      act(() => result.current.toggle(1))
++      await flush()
++
++      expect((listen.mock.calls[0][0] as ListenOptions).tone).toEqual({ holdMs: 3000 })
++    })
++
++    it('asks for whatever Settings says', async () => {
++      useAppPreferencesStore.setState({ micLinkHoldSeconds: 5 })
++      listen.mockReturnValue(new Promise(() => {}))
++      const { result } = renderHook(() => useMicBinding([1]))
++
++      act(() => result.current.toggle(1))
++      await flush()
++
++      expect((listen.mock.calls[0][0] as ListenOptions).tone).toEqual({ holdMs: 5000 })
++    })
++
++    it('reads it afresh every time a listen starts', async () => {
++      listen.mockImplementation(untilAborted)
++      const { result } = renderHook(() => useMicBinding([1]))
++      act(() => result.current.toggle(1))
++      await flush()
++
++      useAppPreferencesStore.setState({ micLinkHoldSeconds: 1.5 })
++      act(() => result.current.cancel())
++      act(() => result.current.toggle(1))
++      await flush()
++
++      expect((listen.mock.calls[1][0] as ListenOptions).tone).toEqual({ holdMs: 1500 })
++    })
++
++    it('puts it in the "not heard" message, so the singer knows how long to try', async () => {
++      useAppPreferencesStore.setState({ micLinkHoldSeconds: 2.5 })
++      listen.mockResolvedValue({ status: 'timeout' })
++      const { result } = renderHook(() => useMicBinding([1]))
++
++      act(() => result.current.toggle(1))
++      await flush()
++
++      expect(result.current.notice).toMatchObject({ kind: 'none', holdSeconds: 2.5 })
++    })
++  })
++
+   it('counts down the seconds left once the inputs are open', async () => {
+     listen.mockImplementation(async (options: ListenOptions) => {
+       options.onListening?.(Date.now(), 10_000)
+diff -ruN a/src/session/useMicBinding.ts b/src/session/useMicBinding.ts
+--- a/src/session/useMicBinding.ts	2026-12-03 21:41:34.853476252 +0000
++++ b/src/session/useMicBinding.ts	2026-12-03 21:41:35.314773249 +0000
+@@ -5,6 +5,7 @@
+ import { candidateInputs, listenForSteadyTone, releaseListenedInput, type InputCandidate } from '../multiplayer/micBinding'
+ import { captureKeyOfSlot } from '../multiplayer/captureKey'
+ import { useMicSlotStore } from '../multiplayer/store'
++import { useAppPreferencesStore } from '../settings/appPreferencesStore'
+ 
+ /** How long the "linked" / "not heard" message stays in the middle of the screen. */
+ export const NOTICE_MS = 3500
+@@ -21,7 +22,13 @@
+       /** Other singers' mic numbers that were on that input and have lost it. */
+       lostPlayers: number[]
+     }
+-  | { id: number; kind: 'none'; playerNumber: number }
++  | {
++      id: number
++      kind: 'none'
++      playerNumber: number
++      /** How long a note has to be held (Settings), so the message can say how long to try. */
++      holdSeconds: number
++    }
+ 
+ /** `Omit` that keeps each member of a union whole, so `micName` survives on the "linked" one. */
+ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+@@ -99,6 +106,8 @@
+       setNotice(null)
+ 
+       const current = () => controllerRef.current === controller
++      // Read as the listen starts: changing the setting never disturbs one that is already running.
++      const holdSeconds = useAppPreferencesStore.getState().micLinkHoldSeconds
+       const finish = (next: DistributiveOmit<BindNotice, 'id'>) => {
+         if (!current()) return
+         idle()
+@@ -119,17 +128,18 @@
+           if (!current()) return
+ 
+           const candidates = candidateInputs(usePitchStore.getState().devices)
+-          if (candidates.length === 0) return finish({ kind: 'none', playerNumber: micNumber })
++          if (candidates.length === 0) return finish({ kind: 'none', playerNumber: micNumber, holdSeconds })
+ 
+           const result = await listenForSteadyTone({
+             candidates,
+             signal: controller.signal,
++            tone: { holdMs: holdSeconds * 1000 },
+             onListening: (startedAt, timeoutMs) => {
+               if (current()) setDeadline(startedAt + timeoutMs)
+             },
+           })
+           if (!current() || result.status === 'aborted') return
+-          if (result.status === 'timeout') return finish({ kind: 'none', playerNumber: micNumber })
++          if (result.status === 'timeout') return finish({ kind: 'none', playerNumber: micNumber, holdSeconds })
+ 
+           const { input } = result
+           try {
+@@ -150,11 +160,11 @@
+               .slots.map((slot) => captureKeyOfSlot(slot))
+               .filter((key): key is string => key !== null)
+             await releaseListenedInput(input, usedKeys)
+-            finish({ kind: 'none', playerNumber: micNumber })
++            finish({ kind: 'none', playerNumber: micNumber, holdSeconds })
+           }
+         } catch (error) {
+           logCrash('assign:listen-for-mic', error, { micNumber })
+-          finish({ kind: 'none', playerNumber: micNumber })
++          finish({ kind: 'none', playerNumber: micNumber, holdSeconds })
+         }
+       })()
+     },
+diff -ruN a/src/settings/Settings.tsx b/src/settings/Settings.tsx
+--- a/src/settings/Settings.tsx	2026-12-03 21:41:34.853708182 +0000
++++ b/src/settings/Settings.tsx	2026-12-03 21:41:35.314823174 +0000
+@@ -11,6 +11,7 @@
+ import { SettingsDisplayPanel } from './SettingsDisplayPanel'
+ import { SettingsWindowPanel } from './SettingsWindowPanel'
+ import { SettingsFxPanel } from './SettingsFxPanel'
++import { SettingsMicLinkPanel } from './SettingsMicLinkPanel'
+ import { SettingsRankingPanel } from './SettingsRankingPanel'
+ import { SettingsLanguagePanel } from './SettingsLanguagePanel'
+ import { useAppPreferencesStore } from './appPreferencesStore'
+@@ -87,6 +88,8 @@
+                     inputs, and it is the setting most likely to be reached for
+                     while someone is standing in front of them testing one. */}
+                 <SettingsMicMonitorPanel />
++                {/* How long a note is held to link a microphone on the player selection screen. */}
++                <SettingsMicLinkPanel />
+                 <SettingsMicToolsPanel />
+               </SettingsGroup>
+             )}
+diff -ruN a/src/settings/SettingsMicLinkPanel.tsx b/src/settings/SettingsMicLinkPanel.tsx
+--- a/src/settings/SettingsMicLinkPanel.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/settings/SettingsMicLinkPanel.tsx	2026-12-03 21:41:35.315484704 +0000
+@@ -0,0 +1,41 @@
++import { GlassSlider } from '../design/primitives/GlassSlider'
++import { SettingsPanel } from './SettingsGroup'
++import { SettingsRow } from './SettingsRow'
++import {
++  MIC_LINK_HOLD_MAX_SECONDS,
++  MIC_LINK_HOLD_MIN_SECONDS,
++  MIC_LINK_HOLD_STEP_SECONDS,
++  useAppPreferencesStore,
++} from './appPreferencesStore'
++import { useT } from '../i18n'
++
++/**
++ * How long a singer has to hold one note to link a microphone on the Player
++ * Selection screen. Shorter is quicker but easier to trigger by accident (a
++ * cough next to the wrong mic); longer is steadier but a long time to hold a
++ * note. Three seconds is the default.
++ */
++export function SettingsMicLinkPanel() {
++  const t = useT()
++  const seconds = useAppPreferencesStore((state) => state.micLinkHoldSeconds)
++  const setSeconds = useAppPreferencesStore((state) => state.setMicLinkHoldSeconds)
++  const label = t('settings.micLink.hold.label')
++
++  return (
++    <SettingsPanel title={t('settings.micLink.title')} testId="settings-mic-link-panel">
++      <SettingsRow label={label} description={t('settings.micLink.hold.description')}>
++        <GlassSlider
++          label={label}
++          data-testid="settings-mic-link-hold"
++          className="w-48"
++          value={seconds}
++          min={MIC_LINK_HOLD_MIN_SECONDS}
++          max={MIC_LINK_HOLD_MAX_SECONDS}
++          step={MIC_LINK_HOLD_STEP_SECONDS}
++          valueText={t('settings.micLink.hold.value', { seconds: String(seconds) })}
++          onChange={setSeconds}
++        />
++      </SettingsRow>
++    </SettingsPanel>
++  )
++}
+diff -ruN a/src/settings/__tests__/Settings.test.tsx b/src/settings/__tests__/Settings.test.tsx
+--- a/src/settings/__tests__/Settings.test.tsx	2026-12-03 21:41:34.854372251 +0000
++++ b/src/settings/__tests__/Settings.test.tsx	2026-12-03 21:41:35.315040017 +0000
+@@ -47,6 +47,8 @@
+ 
+     expect(screen.getByRole('tab', { name: 'Audio & Mics' })).toHaveAttribute('aria-selected', 'true')
+     expect(screen.getByTestId('settings-mics-panel')).toBeInTheDocument()
++    // Under Audio & Mics, with the other microphone settings.
++    expect(screen.getByTestId('settings-mic-link-panel')).toBeInTheDocument()
+     expect(screen.getByTestId('mic-matrix')).toBeInTheDocument()
+   })
+ 
+diff -ruN a/src/settings/__tests__/SettingsMicLinkPanel.test.tsx b/src/settings/__tests__/SettingsMicLinkPanel.test.tsx
+--- a/src/settings/__tests__/SettingsMicLinkPanel.test.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/settings/__tests__/SettingsMicLinkPanel.test.tsx	2026-12-03 21:41:35.315476320 +0000
+@@ -0,0 +1,47 @@
++import { afterEach, describe, expect, it } from 'vitest'
++import { fireEvent, render, screen } from '@testing-library/react'
++import { SettingsMicLinkPanel } from '../SettingsMicLinkPanel'
++import { useAppPreferencesStore } from '../appPreferencesStore'
++import { t } from '../../i18n'
++
++afterEach(() => {
++  useAppPreferencesStore.setState({ micLinkHoldSeconds: 3 })
++})
++
++describe('SettingsMicLinkPanel', () => {
++  it('offers a slider for how long the note is held, from one to five seconds, at three by default', () => {
++    render(<SettingsMicLinkPanel />)
++
++    const slider = screen.getByRole('slider', { name: t('settings.micLink.hold.label') })
++    expect(slider).toHaveAttribute('min', '1')
++    expect(slider).toHaveAttribute('max', '5')
++    expect(slider).toHaveValue('3')
++  })
++
++  it('shows the value in seconds', () => {
++    render(<SettingsMicLinkPanel />)
++    expect(screen.getByTestId('settings-mic-link-panel')).toHaveTextContent('3 s')
++  })
++
++  it('stores what the slider is moved to', () => {
++    render(<SettingsMicLinkPanel />)
++
++    fireEvent.change(screen.getByRole('slider', { name: t('settings.micLink.hold.label') }), { target: { value: '4.5' } })
++
++    expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(4.5)
++    expect(screen.getByTestId('settings-mic-link-panel')).toHaveTextContent('4.5 s')
++  })
++
++  it('reflects a value that was stored earlier', () => {
++    useAppPreferencesStore.setState({ micLinkHoldSeconds: 1.5 })
++    render(<SettingsMicLinkPanel />)
++
++    expect(screen.getByRole('slider', { name: t('settings.micLink.hold.label') })).toHaveValue('1.5')
++  })
++
++  it('has every string it shows translated', () => {
++    for (const key of ['settings.micLink.title', 'settings.micLink.hold.label', 'settings.micLink.hold.description', 'settings.micLink.hold.value']) {
++      expect(t(key, { seconds: '3' })).not.toBe(key)
++    }
++  })
++})
+diff -ruN a/src/settings/__tests__/appPreferencesStore.test.ts b/src/settings/__tests__/appPreferencesStore.test.ts
+--- a/src/settings/__tests__/appPreferencesStore.test.ts	2026-12-03 21:41:34.854280124 +0000
++++ b/src/settings/__tests__/appPreferencesStore.test.ts	2026-12-03 21:41:35.314960809 +0000
+@@ -36,6 +36,7 @@
+       menuMusicMode: 'library',
+       rankingPlacement: 'topRight',
+       groupSongsByArtist: false,
++      micLinkHoldSeconds: 3,
+     })
+   })
+ 
+@@ -117,6 +118,61 @@
+     })
+   })
+ 
++  describe('mic link hold time', () => {
++    it('defaults to three seconds', async () => {
++      const { useAppPreferencesStore } = await import('../appPreferencesStore')
++      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(3)
++    })
++
++    it('persists a change and reads it back on reload', async () => {
++      const first = await import('../appPreferencesStore')
++      first.useAppPreferencesStore.getState().setMicLinkHoldSeconds(4.5)
++      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).micLinkHoldSeconds).toBe(4.5)
++
++      vi.resetModules()
++      const second = await import('../appPreferencesStore')
++      expect(second.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(4.5)
++    })
++
++    it('stays between one and five seconds, however far it is pushed', async () => {
++      const { useAppPreferencesStore } = await import('../appPreferencesStore')
++
++      useAppPreferencesStore.getState().setMicLinkHoldSeconds(0)
++      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(1)
++
++      useAppPreferencesStore.getState().setMicLinkHoldSeconds(60)
++      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(5)
++    })
++
++    it('snaps to the slider\'s half-second steps', async () => {
++      const { useAppPreferencesStore } = await import('../appPreferencesStore')
++
++      useAppPreferencesStore.getState().setMicLinkHoldSeconds(2.3)
++      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(2.5)
++    })
++
++    it('ignores a value that is not a number, rather than resetting the setting', async () => {
++      const { useAppPreferencesStore } = await import('../appPreferencesStore')
++      useAppPreferencesStore.getState().setMicLinkHoldSeconds(4)
++
++      useAppPreferencesStore.getState().setMicLinkHoldSeconds(Number.NaN)
++      useAppPreferencesStore.getState().setMicLinkHoldSeconds('2' as never)
++
++      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(4)
++    })
++
++    it('falls back to the default for a damaged stored value, and clamps one that is out of range', async () => {
++      localStorage.setItem(STORAGE_KEY, JSON.stringify({ micLinkHoldSeconds: 'long' }))
++      const first = await import('../appPreferencesStore')
++      expect(first.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(3)
++
++      vi.resetModules()
++      localStorage.setItem(STORAGE_KEY, JSON.stringify({ micLinkHoldSeconds: 0.1 }))
++      const second = await import('../appPreferencesStore')
++      expect(second.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(1)
++    })
++  })
++
+   it('picks up a persisted value on (re-)load, dropping retired keys on the next write', async () => {
+     localStorage.setItem(STORAGE_KEY, JSON.stringify({ defaultAudioDeviceId: 'device-2', perfOverlayVisible: true }))
+     const { useAppPreferencesStore } = await import('../appPreferencesStore')
+diff -ruN a/src/settings/appPreferencesStore.ts b/src/settings/appPreferencesStore.ts
+--- a/src/settings/appPreferencesStore.ts	2026-12-03 21:41:34.853601407 +0000
++++ b/src/settings/appPreferencesStore.ts	2026-12-03 21:41:35.314806440 +0000
+@@ -21,6 +21,24 @@
+ 
+ export const RANKING_PLACEMENTS: readonly RankingPlacement[] = ['topRight', 'bottom']
+ 
++/** The shortest and longest note a singer can be asked to hold to link a microphone, and the slider's step. */
++export const MIC_LINK_HOLD_MIN_SECONDS = 1
++export const MIC_LINK_HOLD_MAX_SECONDS = 5
++export const MIC_LINK_HOLD_STEP_SECONDS = 0.5
++export const MIC_LINK_HOLD_DEFAULT_SECONDS = 3
++
++/**
++ * A usable hold time for whatever was stored or asked for: finite, within the
++ * range, and on the slider's step. Anything else is the default, so a damaged
++ * file can never make a note take zero seconds (every mic would "win" at once)
++ * or a minute (nobody could link anything).
++ */
++export function sanitizeMicLinkHoldSeconds(value: unknown): number {
++  if (typeof value !== 'number' || !Number.isFinite(value)) return MIC_LINK_HOLD_DEFAULT_SECONDS
++  const clamped = Math.min(MIC_LINK_HOLD_MAX_SECONDS, Math.max(MIC_LINK_HOLD_MIN_SECONDS, value))
++  return Math.round(clamped / MIC_LINK_HOLD_STEP_SECONDS) * MIC_LINK_HOLD_STEP_SECONDS
++}
++
+ const DEFAULT_PREFERENCES: AppPreferences = {
+   perfOverlayVisible: false,
+   settingsTabId: null,
+@@ -29,6 +47,7 @@
+   menuMusicMode: 'library',
+   rankingPlacement: 'topRight',
+   groupSongsByArtist: false,
++  micLinkHoldSeconds: MIC_LINK_HOLD_DEFAULT_SECONDS,
+ }
+ 
+ /** Same shape as src/i18n's language codes; anything else stored is treated as "Automatic". */
+@@ -59,6 +78,8 @@
+   setRankingPlacement: (placement: RankingPlacement) => void
+   /** The song-selection "Group by artist" box. */
+   setGroupSongsByArtist: (grouped: boolean) => void
++  /** How long a note has to be held to link a microphone, in seconds. Clamped to the allowed range. */
++  setMicLinkHoldSeconds: (seconds: number) => void
+ }
+ 
+ function clampUnit(value: unknown, fallback: number): number {
+@@ -92,6 +113,7 @@
+       rankingPlacement: sanitizeRankingPlacement(parsed.rankingPlacement),
+       groupSongsByArtist:
+         typeof parsed.groupSongsByArtist === 'boolean' ? parsed.groupSongsByArtist : DEFAULT_PREFERENCES.groupSongsByArtist,
++      micLinkHoldSeconds: sanitizeMicLinkHoldSeconds(parsed.micLinkHoldSeconds),
+     }
+   } catch {
+     return { ...DEFAULT_PREFERENCES, mixer: { ...DEFAULT_MIXER_VOLUMES } }
+@@ -109,7 +131,8 @@
+ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => {
+   /** Persist and publish one changed preference, leaving the rest exactly as they are. */
+   function update(patch: Partial<AppPreferences>): void {
+-    const { perfOverlayVisible, settingsTabId, mixer, language, menuMusicMode, rankingPlacement, groupSongsByArtist } = get()
++    const { perfOverlayVisible, settingsTabId, mixer, language, menuMusicMode, rankingPlacement, groupSongsByArtist, micLinkHoldSeconds } =
++      get()
+     const next: AppPreferences = {
+       perfOverlayVisible,
+       settingsTabId,
+@@ -118,6 +141,7 @@
+       menuMusicMode,
+       rankingPlacement,
+       groupSongsByArtist,
++      micLinkHoldSeconds,
+       ...patch,
+     }
+     writePersisted(next)
+@@ -152,5 +176,11 @@
+       if (typeof grouped !== 'boolean' || get().groupSongsByArtist === grouped) return
+       update({ groupSongsByArtist: grouped })
+     },
++    setMicLinkHoldSeconds: (seconds) => {
++      const next = sanitizeMicLinkHoldSeconds(seconds)
++      // Not finite: the sanitiser says "default", but a bad call should change nothing rather than reset the setting.
++      if (typeof seconds !== 'number' || !Number.isFinite(seconds) || get().micLinkHoldSeconds === next) return
++      update({ micLinkHoldSeconds: next })
++    },
+   }
+ })
+diff -ruN a/src/settings/types.ts b/src/settings/types.ts
+--- a/src/settings/types.ts	2026-12-03 21:41:34.854231410 +0000
++++ b/src/settings/types.ts	2026-12-03 21:41:35.314915245 +0000
+@@ -67,4 +67,11 @@
+    * filter, so it is remembered and a finished song does not reset it.
+    */
+   groupSongsByArtist: boolean
++  /**
++   * Settings > Audio & Mics > Microphone selection: how long, in seconds, a
++   * steady note has to be held when a singer links a microphone by sound on
++   * the Player Selection screen. Between MIC_LINK_HOLD_MIN_SECONDS and
++   * MIC_LINK_HOLD_MAX_SECONDS.
++   */
++  micLinkHoldSeconds: number
+ }

@@ -33,6 +33,40 @@ describe('claimableMicNumbers', () => {
   it('offers all eight when nothing has been configured yet', () => {
     expect(claimableMicNumbers(toMicSlotArray([]))).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
   })
+
+  /**
+   * A singer's mic can be taken away mid-selection (someone else links their
+   * microphone to the same input). Their number has to hold still meanwhile, or
+   * everyone behind them is renumbered and the next singer is handed this
+   * one's microphone.
+   */
+  describe('with pinned mics', () => {
+    it('keeps a pinned mic claimable although it has no input, in its place in the order', () => {
+      // Mic 2 was just cleared; Mics 1 and 3 are configured and the singer on Mic 2 is still picked.
+      expect(claimableMicNumbers(configured([1, 'dev-1'], [3, 'dev-3']), [2])).toEqual([1, 2, 3])
+    })
+
+    it('would renumber the singers behind it without the pin', () => {
+      const slots = configured([1, 'dev-1'], [3, 'dev-3'])
+      const picked = ['al', 'bea', 'cy']
+
+      expect(micNumberFor(picked, 'bea', claimableMicNumbers(slots))).toBe(3)
+      expect(micNumberFor(picked, 'bea', claimableMicNumbers(slots, [2]))).toBe(2)
+      expect(micNumberFor(picked, 'cy', claimableMicNumbers(slots, [2]))).toBe(3)
+    })
+
+    it('does not list a number twice when the pinned mic has an input again', () => {
+      expect(claimableMicNumbers(configured([1, 'dev-1'], [2, 'dev-2']), [2])).toEqual([1, 2])
+    })
+
+    it('ignores a pin that is not a mic number', () => {
+      expect(claimableMicNumbers(configured([1, 'dev-1']), [0, 9, 2.5, Number.NaN])).toEqual([1])
+    })
+
+    it('is unchanged when nothing is pinned', () => {
+      expect(claimableMicNumbers(configured([1, 'dev-1'], [3, 'dev-3']), [])).toEqual([1, 3])
+    })
+  })
 })
 
 describe('assignMics', () => {

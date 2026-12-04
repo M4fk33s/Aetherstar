@@ -88,6 +88,12 @@ settings.monitor.level.label = Microphone level
 settings.monitor.level.description = If you hear whistling, turn this down or move the mic away from the speakers.
 settings.monitor.level.disabled = Turn on "Hear the microphones" to set how loud they are.
 
+settings.micLink.title = Microphone selection
+settings.micLink.hold.label = Note length
+settings.micLink.hold.description = How long a steady note has to be held to link a microphone on the player selection screen.
+# {seconds} is the note length, e.g. 3 or 2.5.
+settings.micLink.hold.value = {seconds} s
+
 # --- Settings > Song Folders -------------------------------------------------
 settings.library.title = Song folders
 settings.library.rescan = Rescan
@@ -491,9 +497,24 @@ assign.addPlayer = Add player
 assign.start = Start singing
 assign.full.one = All {count} mic is taken. Set up more in Settings › Audio & Mics.
 assign.full.other = All {count} mics are taken. Set up more in Settings › Audio & Mics.
-assign.mic = Mic {number}
+assign.player = Player {number}
 # Read out by screen readers for a picked singer, e.g. "Alex, Mic 2".
-assign.badge.label = {name}, Mic {number}
+assign.badge.label = {name}, Player {number}
+# --- Linking a microphone to a picked singer: they sing a steady note and the app finds the mic ---
+# {player} is e.g. "Player 2".
+assign.bind.label = Link a microphone to {player}
+assign.bind.listening = Listening for {player}'s microphone. Sing a steady note, or press to cancel.
+assign.bind.listeningStart = Listening…
+# {seconds} is the time left to sing, e.g. 7.
+assign.bind.listeningShort = Sing… {seconds}
+# {player} is e.g. "Player 2"; {mic} is the microphone found, e.g. "Blue Yeti" or "Interface · In 2".
+assign.bind.linked = {player} now uses {mic}
+# {players} is a list of players who lost their microphone to that one, e.g. "Player 1, Player 3".
+assign.bind.cleared = Link a new microphone for {players}.
+assign.bind.none = No steady note heard
+assign.bind.noneHint = Hold one steady note for {seconds} s, close to your microphone.
+# Shown by Start when a picked singer has had their microphone taken and not linked a new one.
+assign.bind.needsLink = Link a microphone first: {players}
 assign.difficulty.label = Difficulty for {name}
 assign.difficulty.easy = Easy
 assign.difficulty.normal = Normal

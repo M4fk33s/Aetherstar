@@ -67,4 +67,11 @@ export interface AppPreferences {
    * filter, so it is remembered and a finished song does not reset it.
    */
   groupSongsByArtist: boolean
+  /**
+   * Settings > Audio & Mics > Microphone selection: how long, in seconds, a
+   * steady note has to be held when a singer links a microphone by sound on
+   * the Player Selection screen. Between MIC_LINK_HOLD_MIN_SECONDS and
+   * MIC_LINK_HOLD_MAX_SECONDS.
+   */
+  micLinkHoldSeconds: number
 }

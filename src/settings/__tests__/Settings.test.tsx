@@ -47,6 +47,8 @@ describe('Settings', () => {
 
     expect(screen.getByRole('tab', { name: 'Audio & Mics' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('settings-mics-panel')).toBeInTheDocument()
+    // Under Audio & Mics, with the other microphone settings.
+    expect(screen.getByTestId('settings-mic-link-panel')).toBeInTheDocument()
     expect(screen.getByTestId('mic-matrix')).toBeInTheDocument()
   })
 

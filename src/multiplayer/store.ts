@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { isConfigured, toMicSlotArray, type ConfiguredMicSlot, type MicSlot } from './types'
 import * as api from './api'
-import { captureKeysForSlots, diffCaptureKeys } from './captureKey'
+import { captureKeyOfSlot, captureKeysForSlots, diffCaptureKeys, formatCaptureKey } from './captureKey'
 import { usePitchStore } from '../audio/pitchStore'
 
 interface MicSlotStoreState {
@@ -21,6 +21,18 @@ interface MicSlotStoreState {
   runningCaptureKeys: string[]
   /** Named holders that currently need the configured mics live. See `acquireCaptures`. */
   captureHolders: string[]
+  /**
+   * Mic numbers that count as claimable although their input is gone, because
+   * a picked singer is still holding them (see `claimableMicNumbers`). In
+   * memory only, and only for the song being set up: never persisted.
+   */
+  pinnedSlots: number[]
+}
+
+/** What `bindSlotToInput` changed besides the mic it was asked to point. */
+export interface BindResult {
+  /** Mics that were on this input and have been cleared: nobody's input now. */
+  clearedSlots: number[]
 }
 
 interface MicSlotStore extends MicSlotStoreState {
@@ -32,6 +44,25 @@ interface MicSlotStore extends MicSlotStoreState {
   setSlotDevice: (slotNumber: number, deviceId: string | null, channelCount?: number) => Promise<void>
   setSlotChannel: (slotNumber: number, channelIndex: number) => Promise<void>
   clearSlot: (slotNumber: number) => Promise<void>
+  /**
+   * Point one mic at a specific input -- a device and a channel -- the way
+   * Settings would, and take that input away from any other mic that was on it.
+   *
+   * An input is one microphone: a second mic left on it would score two
+   * singers from one voice. The mics it is taken from are cleared (and saved
+   * cleared), exactly as if they had been cleared in Settings; their singers
+   * have no input until they link one. `heldSlots` are the mic numbers the
+   * picked singers hold right now: a cleared one of those is pinned, so its
+   * singer keeps their number meanwhile.
+   */
+  bindSlotToInput: (
+    slotNumber: number,
+    deviceId: string,
+    channelIndex: number,
+    heldSlots?: readonly number[],
+  ) => Promise<BindResult>
+  /** Keep only the pins that are still needed: those for mics in `heldSlots` with no input. */
+  prunePinnedSlots: (heldSlots: readonly number[]) => void
   acquireCaptures: (owner: string) => Promise<void>
   releaseCaptures: (owner: string) => Promise<void>
 }
@@ -41,6 +72,7 @@ const INITIAL_STATE: MicSlotStoreState = {
   bindings: [],
   runningCaptureKeys: [],
   captureHolders: [],
+  pinnedSlots: [],
 }
 
 /**
@@ -59,8 +91,8 @@ const INITIAL_STATE: MicSlotStoreState = {
  */
 export const useMicSlotStore = create<MicSlotStore>((set, get) => {
   /** Write both `slots` and its derived `bindings` in one place, then re-sync captures. */
-  async function applySlots(slots: MicSlot[]): Promise<void> {
-    set({ slots, bindings: slots.filter(isConfigured) })
+  async function applySlots(slots: MicSlot[], patch: Partial<MicSlotStoreState> = {}): Promise<void> {
+    set({ slots, bindings: slots.filter(isConfigured), ...patch })
     await syncCaptures()
   }
 
@@ -130,6 +162,45 @@ export const useMicSlotStore = create<MicSlotStore>((set, get) => {
 
     clearSlot: async (slotNumber) => {
       await writeSlot(slotNumber, () => ({ slotNumber, deviceId: null, channelIndex: 0 }))
+    },
+
+    bindSlotToInput: async (slotNumber, deviceId, channelIndex, heldSlots: readonly number[] = []) => {
+      const before = get().slots
+      if (!before.some((slot) => slot.slotNumber === slotNumber)) return { clearedSlots: [] }
+
+      const key = formatCaptureKey(deviceId, channelIndex)
+      const clearedSlots: number[] = []
+      const after = before.map((slot) => {
+        if (slot.slotNumber === slotNumber) return { slotNumber, deviceId, channelIndex }
+        if (captureKeyOfSlot(slot) === key) {
+          clearedSlots.push(slot.slotNumber)
+          return { slotNumber: slot.slotNumber, deviceId: null, channelIndex: 0 }
+        }
+        return slot
+      })
+
+      // Saved first, like every other edit: the store never shows a
+      // configuration the database does not have.
+      const changed = after.filter((slot, index) => slot !== before[index])
+      await Promise.all(changed.map(persistSlot))
+
+      // A pin is only for a mic with no input that someone is holding.
+      const pinned = new Set<number>(
+        get().pinnedSlots.filter((pin) => {
+          const slot = after[pin - 1]
+          return slot !== undefined && !isConfigured(slot)
+        }),
+      )
+      for (const cleared of clearedSlots) if (heldSlots.includes(cleared)) pinned.add(cleared)
+
+      await applySlots(after, { pinnedSlots: [...pinned].sort((a, b) => a - b) })
+      return { clearedSlots }
+    },
+
+    prunePinnedSlots: (heldSlots) => {
+      const current = get().pinnedSlots
+      const kept = current.filter((pin) => heldSlots.includes(pin))
+      if (kept.length !== current.length) set({ pinnedSlots: kept })
     },
 
     /**

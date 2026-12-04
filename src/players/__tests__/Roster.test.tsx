@@ -22,8 +22,8 @@ beforeEach(() => {
 describe('Roster', () => {
   it('renders a PlayerBadge (initials) for each player', () => {
     render(<Roster />)
-    expect(screen.getByText('A')).toBeInTheDocument()
-    expect(screen.getByText('S')).toBeInTheDocument()
+    expect(screen.getByText('AL')).toBeInTheDocument()
+    expect(screen.getByText('SA')).toBeInTheDocument()
   })
 
   it('a create-player action opens the PlayerForm', async () => {

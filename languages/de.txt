@@ -61,6 +61,11 @@ settings.monitor.level.label = Mikro-Lautstärke
 settings.monitor.level.description = Wenn es pfeift, dreh runter oder geh mit dem Mikro weiter weg von den Boxen.
 settings.monitor.level.disabled = Schalte „Mikros über die Boxen“ ein, um die Lautstärke einzustellen.
 
+settings.micLink.title = Mikrofonauswahl
+settings.micLink.hold.label = Tonlänge
+settings.micLink.hold.description = Wie lange ein gleichmäßiger Ton gehalten werden muss, um auf dem Spielerauswahl-Bildschirm ein Mikro zu verknüpfen.
+settings.micLink.hold.value = {seconds} s
+
 # --- Einstellungen > Song-Ordner ---------------------------------------------
 settings.library.title = Song-Ordner
 settings.library.rescan = Neu einlesen
@@ -428,8 +433,17 @@ assign.addPlayer = Spieler hinzufügen
 assign.start = Jetzt singen
 assign.full.one = Das einzige Mikro ist vergeben. Mehr richtest du unter Einstellungen › Audio & Mikros ein.
 assign.full.other = Alle {count} Mikros sind vergeben. Mehr richtest du unter Einstellungen › Audio & Mikros ein.
-assign.mic = Mikro {number}
-assign.badge.label = {name}, Mikro {number}
+assign.player = Spieler {number}
+assign.badge.label = {name}, Spieler {number}
+assign.bind.label = Mikro für {player} verknüpfen
+assign.bind.listening = Höre auf das Mikro von {player}. Sing einen gleichmäßigen Ton oder drücke zum Abbrechen.
+assign.bind.listeningStart = Höre zu…
+assign.bind.listeningShort = Sing… {seconds}
+assign.bind.linked = {player} nutzt jetzt {mic}
+assign.bind.cleared = Verknüpfe ein neues Mikro für {players}.
+assign.bind.none = Kein gleichmäßiger Ton gehört
+assign.bind.noneHint = Halte {seconds} s lang einen gleichmäßigen Ton, nah am Mikro.
+assign.bind.needsLink = Zuerst ein Mikro verknüpfen: {players}
 assign.difficulty.label = Schwierigkeit für {name}
 assign.difficulty.easy = Leicht
 assign.difficulty.normal = Normal

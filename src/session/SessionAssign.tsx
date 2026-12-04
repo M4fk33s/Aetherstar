@@ -13,7 +13,10 @@ import { PlayerForm } from '../players/PlayerForm'
 import { BackButton } from '../scenes/SceneHeader'
 import { FOCUS_RING_EXTENT, MAX_SELECTED_SCALE, assignGridFor, columnsFor } from './assignLayout'
 import { claimableMicNumbers, micNumberFor, toggleMicAssignment } from '../multiplayer/slots'
+import { isConfigured } from '../multiplayer/types'
 import { useMicSlotStore } from '../multiplayer/store'
+import { MicBindNotice } from './MicBindNotice'
+import { useMicBinding } from './useMicBinding'
 import { setAudienceAssignSelection } from '../audience/audienceBroadcast'
 import { tokens } from '../design/tokens'
 import { useT, type TFunction } from '../i18n'
@@ -84,6 +87,8 @@ export function SessionAssign() {
     return () => setAudienceAssignSelection(null)
   }, [selectedIds])
   const slots = useMicSlotStore((state) => state.slots)
+  // Mics whose input was taken by someone else's link while a singer still holds them (see claimableMicNumbers).
+  const pinnedSlots = useMicSlotStore((state) => state.pinnedSlots)
   const reduceMotion = useReducedMotion()
   const viewport = useViewportSize()
 
@@ -125,13 +130,40 @@ export function SessionAssign() {
   // growth and the couch focus outline clear of its edges.
   const edgeClearance = Math.ceil((grid.badgeSize * (MAX_SELECTED_SCALE - 1)) / 2) + FOCUS_RING_EXTENT + 2
   // Only mics with hardware behind them; all eight on a never-configured rig (slots.ts).
-  const claimable = claimableMicNumbers(slots)
+  const claimable = claimableMicNumbers(slots, pinnedSlots)
   const micsFull = selectedIds.length >= claimable.length
+  // The mic number each picked singer holds, and which of those have lost their
+  // input to another singer's link: those cannot be scored until relinked.
+  const heldSlots = selectedIds.flatMap((id) => {
+    const held = micNumberFor(selectedIds, id, claimable)
+    return held === null ? [] : [held]
+  })
+  const unlinkedSlots = heldSlots.filter((held) => pinnedSlots.includes(held) && !isConfigured(slots[held - 1]))
+  const binding = useMicBinding(heldSlots)
+  const heldKey = heldSlots.join(',')
+  const { listeningFor, cancel: cancelBinding } = binding
+
+  // A pin only lasts while someone holds that mic: on arriving (nobody picked
+  // yet, so nothing from an earlier song survives) and whenever the line-up changes.
+  useEffect(() => {
+    useMicSlotStore.getState().prunePinnedSlots(heldKey === '' ? [] : heldKey.split(',').map(Number))
+  }, [heldKey])
+
+  // Un-picking a singer ends the search for their microphone.
+  useEffect(() => {
+    if (listeningFor !== null && !heldSlots.includes(listeningFor)) cancelBinding()
+    // heldSlots is read through its key: it is a new array on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listeningFor, heldKey, cancelBinding])
   // Solo/Duet: one per claimable mic. Versus: two, and no fewer to start.
   const maxSingers = maxSingersFor(mode, claimable.length)
   const lineupFull = selectedIds.length >= maxSingers
-  const canStart = canStartWith(mode, selectedIds.length)
+  const canStart = canStartWith(mode, selectedIds.length) && unlinkedSlots.length === 0
   const footerHint = (() => {
+    if (unlinkedSlots.length > 0) {
+      const players = unlinkedSlots.map((held) => t('assign.player', { number: held })).join(', ')
+      return { id: 'session-assign-unlinked', text: t('assign.bind.needsLink', { players }) }
+    }
     if (!isVersus) return micsFull ? { id: 'session-assign-full', text: t('assign.full', { count: claimable.length }) } : null
     if (claimable.length < VERSUS_SINGER_COUNT) {
       return { id: 'session-assign-versus-mics', text: t('assign.versus.needsTwoMics') }
@@ -231,6 +263,17 @@ export function SessionAssign() {
                         micNumber={micNumber}
                         micDeviceId={micNumber === null ? null : (slots[micNumber - 1]?.deviceId ?? null)}
                         micChannelIndex={micNumber === null ? 0 : (slots[micNumber - 1]?.channelIndex ?? 0)}
+                        micBound={micNumber === null ? true : isConfigured(slots[micNumber - 1])}
+                        bindListening={micNumber !== null && binding.listeningFor === micNumber}
+                        bindSecondsLeft={binding.secondsLeft}
+                        onBindMic={
+                          micNumber === null
+                            ? undefined
+                            : () => {
+                                playSfx('click')
+                                binding.toggle(micNumber)
+                              }
+                        }
                         size={grid.badgeSize}
                         disabled={lineupFull && !selectedIds.includes(player.id)}
                         onClick={() => toggle(player.id)}
@@ -310,6 +353,9 @@ export function SessionAssign() {
           </div>
         </motion.footer>
       )}
+
+      {/* Which microphone just went to which player: a few seconds, mid-screen. */}
+      <MicBindNotice notice={binding.notice} />
     </motion.div>
   )
 }

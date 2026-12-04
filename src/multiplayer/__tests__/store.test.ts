@@ -22,6 +22,7 @@ describe('useMicSlotStore', () => {
       bindings: [],
       runningCaptureKeys: [],
       captureHolders: [],
+      pinnedSlots: [],
     })
     vi.mocked(api.listMicSlots).mockResolvedValue([MIC_1])
     vi.mocked(api.saveMicSlot).mockResolvedValue(undefined)
@@ -220,6 +221,111 @@ describe('useMicSlotStore', () => {
       await useMicSlotStore.getState().setSlotDevice(2, 'dev-2', 1)
 
       expect(startCapture).not.toHaveBeenCalled()
+    })
+  })
+  /**
+   * Linking a microphone from the Player Selection screen: a singer sings, the
+   * app works out which input it was, and the mic they hold is pointed at it --
+   * through the same saved configuration Settings edits.
+   */
+  describe('linking a mic to an input', () => {
+    function configure(...slots: [number, string, number?][]) {
+      const all = toMicSlotArray(slots.map(([slotNumber, deviceId, channelIndex = 0]) => ({ slotNumber, deviceId, channelIndex })))
+      useMicSlotStore.setState({ slots: all, bindings: all.filter((slot) => slot.deviceId !== null) })
+    }
+
+    it('points the mic at the input and saves it', async () => {
+      configure([1, 'dev-1'])
+
+      const result = await useMicSlotStore.getState().bindSlotToInput(2, 'dev-2', 1)
+
+      expect(useMicSlotStore.getState().slots[1]).toEqual({ slotNumber: 2, deviceId: 'dev-2', channelIndex: 1 })
+      expect(api.saveMicSlot).toHaveBeenCalledWith({ slotNumber: 2, deviceId: 'dev-2', channelIndex: 1 })
+      expect(result.clearedSlots).toEqual([])
+    })
+
+    it('takes the input away from the mic that had it, saving that one as cleared', async () => {
+      configure([1, 'dev-1'], [2, 'dev-2'])
+
+      const result = await useMicSlotStore.getState().bindSlotToInput(2, 'dev-1', 0)
+
+      expect(result.clearedSlots).toEqual([1])
+      expect(useMicSlotStore.getState().slots[0]).toEqual({ slotNumber: 1, deviceId: null, channelIndex: 0 })
+      expect(api.clearMicSlot).toHaveBeenCalledWith(1)
+      expect(useMicSlotStore.getState().bindings.map((slot) => slot.slotNumber)).toEqual([2])
+    })
+
+    it('treats another channel of the same device as a different input', async () => {
+      configure([1, 'iface', 0], [2, 'iface', 1])
+
+      const result = await useMicSlotStore.getState().bindSlotToInput(2, 'iface', 0)
+
+      expect(result.clearedSlots).toEqual([1])
+      expect(useMicSlotStore.getState().slots[1]).toEqual({ slotNumber: 2, deviceId: 'iface', channelIndex: 0 })
+    })
+
+    it('changes nothing else when the mic is linked to the input it already has', async () => {
+      configure([1, 'dev-1'], [2, 'dev-2'])
+
+      const result = await useMicSlotStore.getState().bindSlotToInput(1, 'dev-1', 0)
+
+      expect(result.clearedSlots).toEqual([])
+      expect(api.clearMicSlot).not.toHaveBeenCalled()
+    })
+
+    it('ignores a mic number that does not exist', async () => {
+      configure([1, 'dev-1'])
+      const result = await useMicSlotStore.getState().bindSlotToInput(99, 'dev-9', 0)
+      expect(result.clearedSlots).toEqual([])
+      expect(api.saveMicSlot).not.toHaveBeenCalled()
+    })
+
+    it('adopts the new input\'s capture and lets go of the old one while captures are held', async () => {
+      configure([1, 'dev-1'])
+      await useMicSlotStore.getState().acquireCaptures('player-select')
+      startCapture.mockClear()
+      stopCapture.mockClear()
+
+      await useMicSlotStore.getState().bindSlotToInput(1, 'dev-9', 0)
+
+      expect(startCapture).toHaveBeenCalledWith('dev-9')
+      expect(stopCapture).toHaveBeenCalledWith('dev-1')
+    })
+
+    describe('a singer whose mic was taken away', () => {
+      it('keeps their number: the cleared mic is pinned while someone is holding it', async () => {
+        configure([1, 'dev-1'], [2, 'dev-2'])
+
+        await useMicSlotStore.getState().bindSlotToInput(2, 'dev-1', 0, [1, 2])
+
+        expect(useMicSlotStore.getState().pinnedSlots).toEqual([1])
+      })
+
+      it('does not pin a cleared mic nobody is holding', async () => {
+        configure([1, 'dev-1'], [2, 'dev-2'], [3, 'dev-3'])
+
+        await useMicSlotStore.getState().bindSlotToInput(1, 'dev-3', 0, [1])
+
+        expect(useMicSlotStore.getState().pinnedSlots).toEqual([])
+      })
+
+      it('drops the pin once that mic has an input again', async () => {
+        configure([1, 'dev-1'], [2, 'dev-2'])
+        await useMicSlotStore.getState().bindSlotToInput(2, 'dev-1', 0, [1, 2])
+        expect(useMicSlotStore.getState().pinnedSlots).toEqual([1])
+
+        await useMicSlotStore.getState().bindSlotToInput(1, 'dev-2', 0, [1, 2])
+
+        expect(useMicSlotStore.getState().pinnedSlots).toEqual([])
+        // The two singers have swapped microphones.
+        expect(useMicSlotStore.getState().slots.slice(0, 2).map((slot) => slot.deviceId)).toEqual(['dev-2', 'dev-1'])
+      })
+
+      it('can be pruned to the mics people are still holding', () => {
+        useMicSlotStore.setState({ pinnedSlots: [2, 3] })
+        useMicSlotStore.getState().prunePinnedSlots([3])
+        expect(useMicSlotStore.getState().pinnedSlots).toEqual([3])
+      })
     })
   })
 })

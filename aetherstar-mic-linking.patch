@@ -1,0 +1,2766 @@
+diff -ruN a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md	2026-12-03 05:49:35.369850639 +0000
++++ b/CHANGELOG.md	2026-12-03 05:49:35.657696779 +0000
+@@ -17,9 +17,18 @@
+   ranking used to take.
+ - A "Group by artist" checkbox on the song selection page: songs are clustered under a heading
+   per artist. The choice is remembered.
++- On the player selection screen, the label above a picked player now reads "Player 1" (and so
++  on) followed by a microphone, and is a button. Press it and sing one steady note into the
++  microphone you want to use: the app listens to all inputs for up to 10 seconds, and the first
++  one to hold a note for 3 seconds is linked to that player, saved the same way as in Settings.
++  A short message in the middle of the screen says which microphone went to which player. If
++  another player was using that microphone, they lose it and have to link a new one; Start
++  waits until they have.
+ 
+ ### Changed
+ 
++- Player avatars without a photo show the first two letters of a one-word name (for example
++  "AL" and "SA" instead of "A" and "S"), so players are easier to tell apart.
+ - During a song the "N mics live" label at the bottom is gone, and the lyrics sit lower, just
+   above the live ranking (or at the bottom of the screen when the ranking is on the right).
+   The lanes get the space that frees up.
+diff -ruN a/languages/de.txt b/languages/de.txt
+--- a/languages/de.txt	2026-12-03 05:49:35.423456548 +0000
++++ b/languages/de.txt	2026-12-03 05:49:35.706415146 +0000
+@@ -428,8 +428,17 @@
+ assign.start = Jetzt singen
+ assign.full.one = Das einzige Mikro ist vergeben. Mehr richtest du unter Einstellungen › Audio & Mikros ein.
+ assign.full.other = Alle {count} Mikros sind vergeben. Mehr richtest du unter Einstellungen › Audio & Mikros ein.
+-assign.mic = Mikro {number}
+-assign.badge.label = {name}, Mikro {number}
++assign.player = Spieler {number}
++assign.badge.label = {name}, Spieler {number}
++assign.bind.label = Mikro für {player} verknüpfen
++assign.bind.listening = Höre auf das Mikro von {player}. Sing einen gleichmäßigen Ton oder drücke zum Abbrechen.
++assign.bind.listeningStart = Höre zu…
++assign.bind.listeningShort = Sing… {seconds}
++assign.bind.linked = {player} nutzt jetzt {mic}
++assign.bind.cleared = Verknüpfe ein neues Mikro für {players}.
++assign.bind.none = Kein gleichmäßiger Ton gehört
++assign.bind.noneHint = Halte 3 Sekunden lang einen Ton, nah am Mikro.
++assign.bind.needsLink = Zuerst ein Mikro verknüpfen: {players}
+ assign.difficulty.label = Schwierigkeit für {name}
+ assign.difficulty.easy = Leicht
+ assign.difficulty.normal = Normal
+diff -ruN a/languages/en.txt b/languages/en.txt
+--- a/languages/en.txt	2026-12-03 05:49:35.423658708 +0000
++++ b/languages/en.txt	2026-12-03 05:49:35.706774242 +0000
+@@ -491,9 +491,24 @@
+ assign.start = Start singing
+ assign.full.one = All {count} mic is taken. Set up more in Settings › Audio & Mics.
+ assign.full.other = All {count} mics are taken. Set up more in Settings › Audio & Mics.
+-assign.mic = Mic {number}
++assign.player = Player {number}
+ # Read out by screen readers for a picked singer, e.g. "Alex, Mic 2".
+-assign.badge.label = {name}, Mic {number}
++assign.badge.label = {name}, Player {number}
++# --- Linking a microphone to a picked singer: they sing a steady note and the app finds the mic ---
++# {player} is e.g. "Player 2".
++assign.bind.label = Link a microphone to {player}
++assign.bind.listening = Listening for {player}'s microphone. Sing a steady note, or press to cancel.
++assign.bind.listeningStart = Listening…
++# {seconds} is the time left to sing, e.g. 7.
++assign.bind.listeningShort = Sing… {seconds}
++# {player} is e.g. "Player 2"; {mic} is the microphone found, e.g. "Blue Yeti" or "Interface · In 2".
++assign.bind.linked = {player} now uses {mic}
++# {players} is a list of players who lost their microphone to that one, e.g. "Player 1, Player 3".
++assign.bind.cleared = Link a new microphone for {players}.
++assign.bind.none = No steady note heard
++assign.bind.noneHint = Hold one note for 3 seconds, close to your microphone.
++# Shown by Start when a picked singer has had their microphone taken and not linked a new one.
++assign.bind.needsLink = Link a microphone first: {players}
+ assign.difficulty.label = Difficulty for {name}
+ assign.difficulty.easy = Easy
+ assign.difficulty.normal = Normal
+diff -ruN a/src/audience/audienceBroadcast.ts b/src/audience/audienceBroadcast.ts
+--- a/src/audience/audienceBroadcast.ts	2026-12-03 05:49:35.485019068 +0000
++++ b/src/audience/audienceBroadcast.ts	2026-12-03 05:49:35.732846884 +0000
+@@ -122,7 +122,9 @@
+ 
+ /** The mics on offer tonight, so the numbers the audience reads match the ones the host drew. */
+ function claimable(): number[] {
+-  return claimableMicNumbers(useMicSlotStore.getState().slots)
++  const { slots, pinnedSlots } = useMicSlotStore.getState()
++  // Pinned mics too: a singer whose mic was taken during selection keeps their number on the audience display.
++  return claimableMicNumbers(slots, pinnedSlots)
+ }
+ 
+ function singerFromPlayerId(playerId: string, micNumber: number): AudienceSinger {
+diff -ruN a/src/multiplayer/__tests__/micBinding.test.ts b/src/multiplayer/__tests__/micBinding.test.ts
+--- a/src/multiplayer/__tests__/micBinding.test.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/multiplayer/__tests__/micBinding.test.ts	2026-12-03 05:49:35.752214321 +0000
+@@ -0,0 +1,268 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import {
++  BIND_TIMEOUT_MS,
++  candidateInputs,
++  listenForSteadyTone,
++  releaseListenedInput,
++  type HeardPitch,
++  type InputCandidate,
++  type ListenEnv,
++} from '../micBinding'
++
++const MIC_A: InputCandidate = { key: 'dev-a', deviceId: 'dev-a', channelIndex: 0, deviceName: 'Mic A', channelCount: 1 }
++const MIC_B: InputCandidate = { key: 'dev-b', deviceId: 'dev-b', channelIndex: 0, deviceName: 'Mic B', channelCount: 1 }
++const MIC_C: InputCandidate = { key: 'dev-c', deviceId: 'dev-c', channelIndex: 0, deviceName: 'Mic C', channelCount: 1 }
++
++/** A fake audio side: a clock the test drives, captures it can count, and per-input "voices". */
++function fakeEnv(alreadyCapturing: string[] = []) {
++  let clock = 1_000
++  const capturing = new Set(alreadyCapturing)
++  const started: string[] = []
++  const stopped: string[] = []
++  /** What each input is currently hearing. A new object each time the test calls `sing`, like a new frame. */
++  const heard = new Map<string, HeardPitch | null>()
++  const failToStart = new Set<string>()
++
++  const env: ListenEnv = {
++    now: () => clock,
++    isCapturing: (key) => capturing.has(key),
++    startCapture: async (key) => {
++      if (failToStart.has(key)) throw new Error('device busy')
++      capturing.add(key)
++      started.push(key)
++    },
++    stopCapture: async (key) => {
++      capturing.delete(key)
++      stopped.push(key)
++    },
++    latestPitch: (key) => heard.get(key) ?? null,
++  }
++
++  return {
++    env,
++    started,
++    stopped,
++    capturing,
++    failToStart,
++    /** Input `key` hears a (new) frame of a steady 440Hz note. */
++    sing(key: string, rms = 0.1) {
++      heard.set(key, { hz: 440, confidence: 0.9, rms })
++    },
++    silence(key: string) {
++      heard.set(key, null)
++    },
++    /** Let `ms` pass in 10ms steps; `each` runs every step (to keep singing). */
++    async advance(ms: number, each?: () => void) {
++      for (let spent = 0; spent < ms; spent += 10) {
++        clock += 10
++        each?.()
++        vi.advanceTimersByTime(10)
++        await Promise.resolve()
++      }
++    },
++  }
++}
++
++async function flush() {
++  for (let i = 0; i < 5; i += 1) await Promise.resolve()
++}
++
++describe('candidateInputs', () => {
++  it('lists every channel of every device, with the capture key a mic slot would store', () => {
++    const inputs = candidateInputs([
++      { id: 'usb-mic', name: 'USB Mic', channelCount: 1, sampleRate: 48000 },
++      { id: 'iface', name: 'Interface', channelCount: 4, sampleRate: 48000 },
++    ])
++    expect(inputs.map((input) => input.key)).toEqual(['usb-mic', 'iface', 'iface#1', 'iface#2', 'iface#3'])
++    expect(inputs[2]).toMatchObject({ deviceId: 'iface', channelIndex: 1, deviceName: 'Interface', channelCount: 4 })
++  })
++
++  it('never asks a device about more channels than the rig has inputs', () => {
++    const inputs = candidateInputs([{ id: 'desk', name: 'Mixing desk', channelCount: 32, sampleRate: 48000 }])
++    expect(inputs).toHaveLength(8)
++  })
++
++  it('caps the total, so a room full of interfaces does not open sixty captures', () => {
++    const many = Array.from({ length: 10 }, (_, i) => ({ id: `d${i}`, name: `D${i}`, channelCount: 8, sampleRate: 48000 }))
++    expect(candidateInputs(many)).toHaveLength(16)
++  })
++
++  it('treats a device that reports no channels as one input', () => {
++    expect(candidateInputs([{ id: 'odd', name: 'Odd', channelCount: 0, sampleRate: 48000 }])).toHaveLength(1)
++  })
++
++  it('handles no devices', () => {
++    expect(candidateInputs([])).toEqual([])
++  })
++})
++
++describe('listenForSteadyTone', () => {
++  beforeEach(() => vi.useFakeTimers())
++  afterEach(() => vi.useRealTimers())
++
++  it('finds the input that holds a note for three seconds', async () => {
++    const world = fakeEnv()
++    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
++    await flush()
++
++    await world.advance(3200, () => world.sing('dev-b'))
++
++    expect(await result).toEqual({ status: 'found', input: MIC_B })
++  })
++
++  it('does not call a note found before it has held for three seconds', async () => {
++    const world = fakeEnv()
++    let settled = false
++    void listenForSteadyTone({ candidates: [MIC_A] }, world.env).then(() => {
++      settled = true
++    })
++    await flush()
++
++    await world.advance(2500, () => world.sing('dev-a'))
++    expect(settled).toBe(false)
++  })
++
++  it('opens the inputs that are not open yet, and leaves the ones that already are', async () => {
++    const world = fakeEnv(['dev-a'])
++    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
++    await flush()
++    expect(world.started).toEqual(['dev-b'])
++
++    await world.advance(3200, () => world.sing('dev-a'))
++    await result
++    // dev-a was running before this started and is not this's to stop.
++    expect(world.stopped).not.toContain('dev-a')
++  })
++
++  it('closes what it opened when it is done -- except the winner, which the mic slot is about to adopt', async () => {
++    const world = fakeEnv()
++    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B, MIC_C] }, world.env)
++    await flush()
++
++    await world.advance(3200, () => world.sing('dev-b'))
++    await result
++
++    expect(world.stopped.sort()).toEqual(['dev-a', 'dev-c'])
++    expect(world.capturing.has('dev-b')).toBe(true)
++  })
++
++  it('picks the louder input when one voice reaches several', async () => {
++    const world = fakeEnv()
++    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
++    await flush()
++
++    await world.advance(3200, () => {
++      world.sing('dev-a', 0.03)
++      world.sing('dev-b', 0.25)
++    })
++
++    expect(await result).toEqual({ status: 'found', input: MIC_B })
++  })
++
++  it('gives up after ten seconds of nothing, and closes everything it opened', async () => {
++    const world = fakeEnv()
++    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
++    await flush()
++
++    await world.advance(BIND_TIMEOUT_MS + 100)
++
++    expect(await result).toEqual({ status: 'timeout' })
++    expect(world.stopped.sort()).toEqual(['dev-a', 'dev-b'])
++  })
++
++  it('gives up after ten seconds of notes that never hold', async () => {
++    const world = fakeEnv()
++    const result = listenForSteadyTone({ candidates: [MIC_A] }, world.env)
++    await flush()
++
++    // A sound that comes and goes every half second never adds up to three.
++    let step = 0
++    await world.advance(BIND_TIMEOUT_MS + 100, () => {
++      step += 1
++      if (Math.floor(step / 50) % 2 === 0) world.sing('dev-a')
++      else world.silence('dev-a')
++    })
++
++    expect(await result).toEqual({ status: 'timeout' })
++  })
++
++  it('hears a frame once: a stalled input that keeps returning the same frame is not a held note', async () => {
++    const world = fakeEnv()
++    const result = listenForSteadyTone({ candidates: [MIC_A] }, world.env)
++    await flush()
++
++    world.sing('dev-a') // one frame, and then the stream never updates
++    await world.advance(BIND_TIMEOUT_MS + 100)
++
++    expect(await result).toEqual({ status: 'timeout' })
++  })
++
++  it('stops at once when aborted, and closes everything it opened', async () => {
++    const world = fakeEnv()
++    const controller = new AbortController()
++    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B], signal: controller.signal }, world.env)
++    await flush()
++    await world.advance(1000, () => world.sing('dev-a'))
++
++    controller.abort()
++
++    expect(await result).toEqual({ status: 'aborted' })
++    expect(world.stopped.sort()).toEqual(['dev-a', 'dev-b'])
++  })
++
++  it('does not even open an input if it was aborted before it began', async () => {
++    const world = fakeEnv()
++    const controller = new AbortController()
++    controller.abort()
++
++    expect(await listenForSteadyTone({ candidates: [MIC_A], signal: controller.signal }, world.env)).toEqual({ status: 'aborted' })
++    expect(world.started).toEqual([])
++  })
++
++  it('carries on without an input that would not open', async () => {
++    const world = fakeEnv()
++    world.failToStart.add('dev-a')
++    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
++    await flush()
++
++    await world.advance(3200, () => world.sing('dev-b'))
++
++    expect(await result).toEqual({ status: 'found', input: MIC_B })
++  })
++
++  it('says when the clock starts, once the inputs are open', async () => {
++    const world = fakeEnv()
++    const onListening = vi.fn()
++    const result = listenForSteadyTone({ candidates: [MIC_A], onListening, timeoutMs: 4000 }, world.env)
++    expect(onListening).not.toHaveBeenCalled()
++    await flush()
++
++    expect(onListening).toHaveBeenCalledTimes(1)
++    expect(onListening).toHaveBeenCalledWith(1000, 4000)
++
++    await world.advance(4200)
++    await result
++  })
++
++  it('honours a shorter timeout', async () => {
++    const world = fakeEnv()
++    const result = listenForSteadyTone({ candidates: [MIC_A], timeoutMs: 2000 }, world.env)
++    await flush()
++    await world.advance(2100)
++    expect(await result).toEqual({ status: 'timeout' })
++  })
++})
++
++describe('releaseListenedInput', () => {
++  it('closes a capture nothing is using', async () => {
++    const stopCapture = vi.fn(async () => {})
++    await releaseListenedInput(MIC_A, [], { stopCapture })
++    expect(stopCapture).toHaveBeenCalledWith('dev-a')
++  })
++
++  it('leaves a capture a configured mic is running on', async () => {
++    const stopCapture = vi.fn(async () => {})
++    await releaseListenedInput(MIC_A, ['dev-a'], { stopCapture })
++    expect(stopCapture).not.toHaveBeenCalled()
++  })
++})
+diff -ruN a/src/multiplayer/__tests__/slots.test.ts b/src/multiplayer/__tests__/slots.test.ts
+--- a/src/multiplayer/__tests__/slots.test.ts	2026-12-03 05:49:35.510521255 +0000
++++ b/src/multiplayer/__tests__/slots.test.ts	2026-12-03 05:49:35.751767999 +0000
+@@ -33,6 +33,40 @@
+   it('offers all eight when nothing has been configured yet', () => {
+     expect(claimableMicNumbers(toMicSlotArray([]))).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+   })
++
++  /**
++   * A singer's mic can be taken away mid-selection (someone else links their
++   * microphone to the same input). Their number has to hold still meanwhile, or
++   * everyone behind them is renumbered and the next singer is handed this
++   * one's microphone.
++   */
++  describe('with pinned mics', () => {
++    it('keeps a pinned mic claimable although it has no input, in its place in the order', () => {
++      // Mic 2 was just cleared; Mics 1 and 3 are configured and the singer on Mic 2 is still picked.
++      expect(claimableMicNumbers(configured([1, 'dev-1'], [3, 'dev-3']), [2])).toEqual([1, 2, 3])
++    })
++
++    it('would renumber the singers behind it without the pin', () => {
++      const slots = configured([1, 'dev-1'], [3, 'dev-3'])
++      const picked = ['al', 'bea', 'cy']
++
++      expect(micNumberFor(picked, 'bea', claimableMicNumbers(slots))).toBe(3)
++      expect(micNumberFor(picked, 'bea', claimableMicNumbers(slots, [2]))).toBe(2)
++      expect(micNumberFor(picked, 'cy', claimableMicNumbers(slots, [2]))).toBe(3)
++    })
++
++    it('does not list a number twice when the pinned mic has an input again', () => {
++      expect(claimableMicNumbers(configured([1, 'dev-1'], [2, 'dev-2']), [2])).toEqual([1, 2])
++    })
++
++    it('ignores a pin that is not a mic number', () => {
++      expect(claimableMicNumbers(configured([1, 'dev-1']), [0, 9, 2.5, Number.NaN])).toEqual([1])
++    })
++
++    it('is unchanged when nothing is pinned', () => {
++      expect(claimableMicNumbers(configured([1, 'dev-1'], [3, 'dev-3']), [])).toEqual([1, 3])
++    })
++  })
+ })
+ 
+ describe('assignMics', () => {
+diff -ruN a/src/multiplayer/__tests__/steadyTone.test.ts b/src/multiplayer/__tests__/steadyTone.test.ts
+--- a/src/multiplayer/__tests__/steadyTone.test.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/multiplayer/__tests__/steadyTone.test.ts	2026-12-03 05:49:35.752096402 +0000
+@@ -0,0 +1,169 @@
++import { describe, expect, it } from 'vitest'
++import { DEFAULT_STEADY_TONE, createSteadyToneDetector, hzToMidi, type ToneSample } from '../steadyTone'
++
++const FRAME_MS = 25
++
++/** One frame of a pitched sound, `t` ms in. */
++function frame(t: number, overrides: Partial<ToneSample> = {}): ToneSample {
++  return { t, hz: 440, confidence: 0.9, rms: 0.1, ...overrides }
++}
++
++/** Feed `key` a steady note from `from` up to (and including) `to`, one frame every 25ms. */
++function sing(
++  detector: ReturnType<typeof createSteadyToneDetector>,
++  key: string,
++  from: number,
++  to: number,
++  overrides: Partial<ToneSample> | ((t: number) => Partial<ToneSample>) = {},
++) {
++  for (let t = from; t <= to; t += FRAME_MS) {
++    detector.feed(key, frame(t, typeof overrides === 'function' ? overrides(t) : overrides))
++  }
++}
++
++describe('hzToMidi', () => {
++  it('puts concert A at 69, and an octave up twelve higher', () => {
++    expect(hzToMidi(440)).toBeCloseTo(69, 6)
++    expect(hzToMidi(880)).toBeCloseTo(81, 6)
++  })
++})
++
++describe('a steady note', () => {
++  it('wins once it has held for three seconds, and not before', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 2900)
++    expect(detector.winner(2900)).toBeNull()
++
++    sing(detector, 'mic-a', 2925, 3000)
++    expect(detector.winner(3000)).toBe('mic-a')
++  })
++
++  it('reports how long it has been held', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 1000, 2000)
++    expect(detector.heldMs('mic-a', 2000)).toBe(1000)
++    expect(detector.heldMs('mic-b', 2000)).toBe(0)
++  })
++
++  it('survives ordinary drift and vibrato on the note', () => {
++    const detector = createSteadyToneDetector()
++    // +-0.4 semitone wobble around 440Hz.
++    sing(detector, 'mic-a', 0, 3100, (t) => ({ hz: 440 * Math.pow(2, (0.4 * Math.sin(t / 90)) / 12) }))
++    expect(detector.winner(3100)).toBe('mic-a')
++  })
++
++  it('starts counting again when the singer moves to a different note', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 2500)
++    // A whole tone up: well outside the tolerance.
++    sing(detector, 'mic-a', 2525, 4000, { hz: 494 })
++    expect(detector.winner(4000)).toBeNull()
++    expect(detector.heldMs('mic-a', 4000)).toBeLessThan(1600)
++
++    sing(detector, 'mic-a', 4025, 5600, { hz: 494 })
++    expect(detector.winner(5600)).toBe('mic-a')
++  })
++
++  it('does not restart for a breath, but does for a real stop', () => {
++    const breath = createSteadyToneDetector()
++    sing(breath, 'mic-a', 0, 1500)
++    sing(breath, 'mic-a', 1700, 3200) // 200ms of silence in the middle
++    expect(breath.winner(3200)).toBe('mic-a')
++
++    const stop = createSteadyToneDetector()
++    sing(stop, 'mic-a', 0, 1500)
++    sing(stop, 'mic-a', 2100, 3600) // 600ms of silence: the note stopped
++    expect(stop.winner(3600)).toBeNull()
++    expect(stop.heldMs('mic-a', 3600)).toBeLessThan(1600)
++  })
++
++  it('is no longer held once the singer has stopped', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 2000)
++    expect(detector.heldMs('mic-a', 2000)).toBe(2000)
++    expect(detector.heldMs('mic-a', 2000 + DEFAULT_STEADY_TONE.maxGapMs + 1)).toBe(0)
++  })
++})
++
++describe('frames that do not count', () => {
++  it('ignores quiet frames: room tone is not a singer', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 4000, { rms: 0.002 })
++    expect(detector.winner(4000)).toBeNull()
++  })
++
++  it('ignores frames the pitch detector is unsure of', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 4000, { confidence: 0.3 })
++    expect(detector.winner(4000)).toBeNull()
++  })
++
++  it('ignores a missing or nonsense pitch', () => {
++    const detector = createSteadyToneDetector()
++    for (const hz of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) sing(detector, 'mic-a', 0, 4000, { hz })
++    expect(detector.winner(4000)).toBeNull()
++  })
++
++  it('does not filter on level for a source that reports none', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 3100, { rms: undefined })
++    expect(detector.winner(3100)).toBe('mic-a')
++  })
++})
++
++describe('one voice, several microphones', () => {
++  it('picks the louder mic when two have held the same note', () => {
++    const detector = createSteadyToneDetector()
++    // The singer is on mic-b; mic-a is next to it and hears the bleed.
++    sing(detector, 'mic-a', 0, 3100, { rms: 0.03 })
++    sing(detector, 'mic-b', 0, 3100, { rms: 0.2 })
++    expect(detector.winner(3100)).toBe('mic-b')
++  })
++
++  it('picks the louder mic even if the quieter one reached three seconds first', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 3100, { rms: 0.03 })
++    // The singer's own mic only started hearing the note a moment later.
++    sing(detector, 'mic-b', 600, 3100, { rms: 0.2 })
++    expect(detector.winner(3100)).toBe('mic-b')
++  })
++
++  it('ignores a mic that has only just started to hear the note', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 3100, { rms: 0.03 })
++    sing(detector, 'mic-b', 2700, 3100, { rms: 0.4 }) // 400ms: nowhere near a contender
++    expect(detector.winner(3100)).toBe('mic-a')
++  })
++
++  it('does not pick a mic that has gone quiet again', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 3100, { rms: 0.1 })
++    sing(detector, 'mic-b', 0, 2000, { rms: 0.5 }) // loud, but stopped a second ago
++    expect(detector.winner(3100)).toBe('mic-a')
++  })
++
++  it('breaks a tie between equally loud mics by the longer hold', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 3100, { rms: undefined })
++    sing(detector, 'mic-b', 400, 3100, { rms: undefined })
++    expect(detector.winner(3100)).toBe('mic-a')
++  })
++})
++
++describe('reset', () => {
++  it('forgets every run', () => {
++    const detector = createSteadyToneDetector()
++    sing(detector, 'mic-a', 0, 3100)
++    detector.reset()
++    expect(detector.winner(3100)).toBeNull()
++    expect(detector.heldMs('mic-a', 3100)).toBe(0)
++  })
++})
++
++describe('configuration', () => {
++  it('honours a different hold time', () => {
++    const detector = createSteadyToneDetector({ holdMs: 1000 })
++    sing(detector, 'mic-a', 0, 1050)
++    expect(detector.winner(1050)).toBe('mic-a')
++  })
++})
+diff -ruN a/src/multiplayer/__tests__/store.test.ts b/src/multiplayer/__tests__/store.test.ts
+--- a/src/multiplayer/__tests__/store.test.ts	2026-12-03 05:49:35.510578392 +0000
++++ b/src/multiplayer/__tests__/store.test.ts	2026-12-03 05:49:35.751896511 +0000
+@@ -22,6 +22,7 @@
+       bindings: [],
+       runningCaptureKeys: [],
+       captureHolders: [],
++      pinnedSlots: [],
+     })
+     vi.mocked(api.listMicSlots).mockResolvedValue([MIC_1])
+     vi.mocked(api.saveMicSlot).mockResolvedValue(undefined)
+@@ -222,4 +223,109 @@
+       expect(startCapture).not.toHaveBeenCalled()
+     })
+   })
++  /**
++   * Linking a microphone from the Player Selection screen: a singer sings, the
++   * app works out which input it was, and the mic they hold is pointed at it --
++   * through the same saved configuration Settings edits.
++   */
++  describe('linking a mic to an input', () => {
++    function configure(...slots: [number, string, number?][]) {
++      const all = toMicSlotArray(slots.map(([slotNumber, deviceId, channelIndex = 0]) => ({ slotNumber, deviceId, channelIndex })))
++      useMicSlotStore.setState({ slots: all, bindings: all.filter((slot) => slot.deviceId !== null) })
++    }
++
++    it('points the mic at the input and saves it', async () => {
++      configure([1, 'dev-1'])
++
++      const result = await useMicSlotStore.getState().bindSlotToInput(2, 'dev-2', 1)
++
++      expect(useMicSlotStore.getState().slots[1]).toEqual({ slotNumber: 2, deviceId: 'dev-2', channelIndex: 1 })
++      expect(api.saveMicSlot).toHaveBeenCalledWith({ slotNumber: 2, deviceId: 'dev-2', channelIndex: 1 })
++      expect(result.clearedSlots).toEqual([])
++    })
++
++    it('takes the input away from the mic that had it, saving that one as cleared', async () => {
++      configure([1, 'dev-1'], [2, 'dev-2'])
++
++      const result = await useMicSlotStore.getState().bindSlotToInput(2, 'dev-1', 0)
++
++      expect(result.clearedSlots).toEqual([1])
++      expect(useMicSlotStore.getState().slots[0]).toEqual({ slotNumber: 1, deviceId: null, channelIndex: 0 })
++      expect(api.clearMicSlot).toHaveBeenCalledWith(1)
++      expect(useMicSlotStore.getState().bindings.map((slot) => slot.slotNumber)).toEqual([2])
++    })
++
++    it('treats another channel of the same device as a different input', async () => {
++      configure([1, 'iface', 0], [2, 'iface', 1])
++
++      const result = await useMicSlotStore.getState().bindSlotToInput(2, 'iface', 0)
++
++      expect(result.clearedSlots).toEqual([1])
++      expect(useMicSlotStore.getState().slots[1]).toEqual({ slotNumber: 2, deviceId: 'iface', channelIndex: 0 })
++    })
++
++    it('changes nothing else when the mic is linked to the input it already has', async () => {
++      configure([1, 'dev-1'], [2, 'dev-2'])
++
++      const result = await useMicSlotStore.getState().bindSlotToInput(1, 'dev-1', 0)
++
++      expect(result.clearedSlots).toEqual([])
++      expect(api.clearMicSlot).not.toHaveBeenCalled()
++    })
++
++    it('ignores a mic number that does not exist', async () => {
++      configure([1, 'dev-1'])
++      const result = await useMicSlotStore.getState().bindSlotToInput(99, 'dev-9', 0)
++      expect(result.clearedSlots).toEqual([])
++      expect(api.saveMicSlot).not.toHaveBeenCalled()
++    })
++
++    it('adopts the new input\'s capture and lets go of the old one while captures are held', async () => {
++      configure([1, 'dev-1'])
++      await useMicSlotStore.getState().acquireCaptures('player-select')
++      startCapture.mockClear()
++      stopCapture.mockClear()
++
++      await useMicSlotStore.getState().bindSlotToInput(1, 'dev-9', 0)
++
++      expect(startCapture).toHaveBeenCalledWith('dev-9')
++      expect(stopCapture).toHaveBeenCalledWith('dev-1')
++    })
++
++    describe('a singer whose mic was taken away', () => {
++      it('keeps their number: the cleared mic is pinned while someone is holding it', async () => {
++        configure([1, 'dev-1'], [2, 'dev-2'])
++
++        await useMicSlotStore.getState().bindSlotToInput(2, 'dev-1', 0, [1, 2])
++
++        expect(useMicSlotStore.getState().pinnedSlots).toEqual([1])
++      })
++
++      it('does not pin a cleared mic nobody is holding', async () => {
++        configure([1, 'dev-1'], [2, 'dev-2'], [3, 'dev-3'])
++
++        await useMicSlotStore.getState().bindSlotToInput(1, 'dev-3', 0, [1])
++
++        expect(useMicSlotStore.getState().pinnedSlots).toEqual([])
++      })
++
++      it('drops the pin once that mic has an input again', async () => {
++        configure([1, 'dev-1'], [2, 'dev-2'])
++        await useMicSlotStore.getState().bindSlotToInput(2, 'dev-1', 0, [1, 2])
++        expect(useMicSlotStore.getState().pinnedSlots).toEqual([1])
++
++        await useMicSlotStore.getState().bindSlotToInput(1, 'dev-2', 0, [1, 2])
++
++        expect(useMicSlotStore.getState().pinnedSlots).toEqual([])
++        // The two singers have swapped microphones.
++        expect(useMicSlotStore.getState().slots.slice(0, 2).map((slot) => slot.deviceId)).toEqual(['dev-2', 'dev-1'])
++      })
++
++      it('can be pruned to the mics people are still holding', () => {
++        useMicSlotStore.setState({ pinnedSlots: [2, 3] })
++        useMicSlotStore.getState().prunePinnedSlots([3])
++        expect(useMicSlotStore.getState().pinnedSlots).toEqual([3])
++      })
++    })
++  })
+ })
+diff -ruN a/src/multiplayer/micBinding.ts b/src/multiplayer/micBinding.ts
+--- a/src/multiplayer/micBinding.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/multiplayer/micBinding.ts	2026-12-03 05:49:35.752236588 +0000
+@@ -0,0 +1,181 @@
++/**
++ * "Which microphone is this?": listen to every input at once and see which one
++ * is being sung into.
++ *
++ * The decision itself -- a steady note held long enough, the loudest mic when
++ * one voice reaches several -- is steadyTone.ts. This is the part that touches
++ * the world: open a capture on every input that is not already open, watch
++ * them for a few seconds, and put back the ones it opened. The audio side
++ * (`ListenEnv`) is a parameter so the whole listen can be run against a fake
++ * clock and fake captures.
++ */
++import { freshLatestPitch, getCaptureStream, usePitchStore } from '../audio/pitchStore'
++import type { AudioDevice } from '../audio/types'
++import { formatCaptureKey } from './captureKey'
++import { createSteadyToneDetector, type SteadyToneConfig } from './steadyTone'
++import { MIC_SLOT_COUNT } from './types'
++
++/** The longest a listen lasts, start to finish. */
++export const BIND_TIMEOUT_MS = 10_000
++/** How often the inputs are looked at. Fine enough for a 3s note; coarse enough to be free. */
++export const BIND_POLL_MS = 40
++
++/** A rig has eight physical inputs, so no device is asked about more channels than that. */
++const MAX_CHANNELS_PER_DEVICE = MIC_SLOT_COUNT
++/** Opening a capture per channel is real work; a hall of sixty-four channels is not what this is for. */
++const MAX_CANDIDATES = 16
++
++/** One physical input that might be the one being sung into. */
++export interface InputCandidate {
++  /** The capture key: what the audio layer opens, and what a mic slot stores. */
++  key: string
++  deviceId: string
++  channelIndex: number
++  deviceName: string
++  /** The device's channel count, for naming the channel. */
++  channelCount: number
++}
++
++/** Every channel of every device, capped, as the inputs to listen to. */
++export function candidateInputs(devices: readonly AudioDevice[]): InputCandidate[] {
++  const candidates: InputCandidate[] = []
++  for (const device of devices) {
++    const channels = Math.min(Math.max(1, Math.floor(device.channelCount) || 1), MAX_CHANNELS_PER_DEVICE)
++    for (let channelIndex = 0; channelIndex < channels; channelIndex += 1) {
++      if (candidates.length >= MAX_CANDIDATES) return candidates
++      candidates.push({
++        key: formatCaptureKey(device.id, channelIndex),
++        deviceId: device.id,
++        channelIndex,
++        deviceName: device.name,
++        channelCount: device.channelCount,
++      })
++    }
++  }
++  return candidates
++}
++
++/** The latest pitched frame of an input, as far as listening needs it. */
++export interface HeardPitch {
++  hz: number
++  confidence: number
++  rms?: number
++}
++
++/** Everything a listen needs from the outside world. */
++export interface ListenEnv {
++  now: () => number
++  isCapturing: (key: string) => boolean
++  startCapture: (key: string) => Promise<void>
++  stopCapture: (key: string) => Promise<void>
++  /** The most recent pitched frame of `key` if it is fresh, else null. The same object until a newer frame arrives. */
++  latestPitch: (key: string, now: number) => HeardPitch | null
++}
++
++export const liveListenEnv: ListenEnv = {
++  now: () => Date.now(),
++  isCapturing: (key) => key in usePitchStore.getState().activeCaptures,
++  startCapture: (key) => Promise.resolve(usePitchStore.getState().startCapture(key)),
++  stopCapture: (key) => Promise.resolve(usePitchStore.getState().stopCapture(key)),
++  latestPitch: (key, now) => {
++    const stream = getCaptureStream(key)
++    return stream ? freshLatestPitch(stream, now) : null
++  },
++}
++
++export interface ListenOptions {
++  candidates: readonly InputCandidate[]
++  timeoutMs?: number
++  /** Aborting ends the listen at once and puts everything back. */
++  signal?: AbortSignal
++  tone?: Partial<SteadyToneConfig>
++  /** Called once the inputs are open and the clock is running: the moment the countdown starts. */
++  onListening?: (startedAt: number, timeoutMs: number) => void
++}
++
++export type ListenResult =
++  | { status: 'found'; input: InputCandidate }
++  | { status: 'timeout' }
++  | { status: 'aborted' }
++
++/**
++ * Listen to `candidates` until one holds a steady note, `timeoutMs` passes, or
++ * the signal aborts.
++ *
++ * Captures that were already running (the configured mics, held by the screen)
++ * are left alone. Captures this opened are closed again -- except the winner's:
++ * the caller is about to point a mic slot at it, and the mic-slot store will
++ * adopt a running capture rather than churn it (see `releaseListenedInput` for
++ * the failure case).
++ */
++export async function listenForSteadyTone(options: ListenOptions, env: ListenEnv = liveListenEnv): Promise<ListenResult> {
++  const { candidates, timeoutMs = BIND_TIMEOUT_MS, signal, tone, onListening } = options
++  if (signal?.aborted) return { status: 'aborted' }
++
++  const opened = candidates.filter((candidate) => !env.isCapturing(candidate.key))
++  await Promise.all(opened.map((candidate) => env.startCapture(candidate.key).catch(() => {})))
++
++  const putBack = async (except: string | null) => {
++    await Promise.all(
++      opened.filter((candidate) => candidate.key !== except).map((candidate) => env.stopCapture(candidate.key).catch(() => {})),
++    )
++  }
++
++  if (signal?.aborted) {
++    await putBack(null)
++    return { status: 'aborted' }
++  }
++
++  const detector = createSteadyToneDetector(tone)
++  const lastHeard = new Map<string, HeardPitch>()
++  const startedAt = env.now()
++  onListening?.(startedAt, timeoutMs)
++
++  return new Promise<ListenResult>((resolve) => {
++    let timer: ReturnType<typeof setTimeout> | null = null
++    let settled = false
++
++    const settle = (result: ListenResult) => {
++      if (settled) return
++      settled = true
++      if (timer !== null) clearTimeout(timer)
++      signal?.removeEventListener('abort', onAbort)
++      void putBack(result.status === 'found' ? result.input.key : null).then(() => resolve(result))
++    }
++    const onAbort = () => settle({ status: 'aborted' })
++    signal?.addEventListener('abort', onAbort)
++
++    const poll = () => {
++      if (settled) return
++      const now = env.now()
++      for (const candidate of candidates) {
++        const heard = env.latestPitch(candidate.key, now)
++        // A frame is only news once: the stream keeps handing back the last one until a newer arrives.
++        if (!heard || lastHeard.get(candidate.key) === heard) continue
++        lastHeard.set(candidate.key, heard)
++        // Stamped with this clock, not the frame's own: the run is timed against `now` below.
++        detector.feed(candidate.key, { t: now, hz: heard.hz, confidence: heard.confidence, rms: heard.rms })
++      }
++
++      const winnerKey = detector.winner(now)
++      const input = winnerKey === null ? undefined : candidates.find((candidate) => candidate.key === winnerKey)
++      if (input) return settle({ status: 'found', input })
++      if (now - startedAt >= timeoutMs) return settle({ status: 'timeout' })
++      timer = setTimeout(poll, BIND_POLL_MS)
++    }
++    poll()
++  })
++}
++
++/**
++ * Close the capture of a winner that was never put to use (the slot write
++ * failed), unless a configured mic is running on it.
++ */
++export async function releaseListenedInput(
++  input: InputCandidate,
++  stillUsedKeys: readonly string[],
++  env: Pick<ListenEnv, 'stopCapture'> = liveListenEnv,
++): Promise<void> {
++  if (stillUsedKeys.includes(input.key)) return
++  await env.stopCapture(input.key).catch(() => {})
++}
+diff -ruN a/src/multiplayer/slots.ts b/src/multiplayer/slots.ts
+--- a/src/multiplayer/slots.ts	2026-12-03 05:49:35.509928564 +0000
++++ b/src/multiplayer/slots.ts	2026-12-03 05:49:35.751203831 +0000
+@@ -47,10 +47,20 @@
+  * let anyone sing until they have visited Settings would be a worse answer than
+  * the single-microphone default the app already falls back to during gameplay.
+  * So an empty rig offers all eight, exactly as the pick-order model did.
++ *
++ * `pinned` are mics a picked singer is *holding* whose input has just been
++ * taken away (another singer linked their microphone to it on the Player
++ * Selection screen). They stay claimable, in their place in the order, so the
++ * singer keeps their number while they link a new input; without it the
++ * numbers of everyone behind them would shift, and the next singer would be
++ * handed this one's microphone.
+  */
+-export function claimableMicNumbers(slots: MicSlot[]): number[] {
+-  const configured = slots.filter(isConfigured).map((slot) => slot.slotNumber)
+-  if (configured.length > 0) return [...configured].sort((a, b) => a - b)
++export function claimableMicNumbers(slots: MicSlot[], pinned: readonly number[] = []): number[] {
++  const numbers = new Set(slots.filter(isConfigured).map((slot) => slot.slotNumber))
++  for (const pin of pinned) {
++    if (Number.isInteger(pin) && pin >= 1 && pin <= MAX_MICS) numbers.add(pin)
++  }
++  if (numbers.size > 0) return [...numbers].sort((a, b) => a - b)
+   return Array.from({ length: MAX_MICS }, (_, index) => index + 1)
+ }
+ 
+diff -ruN a/src/multiplayer/steadyTone.ts b/src/multiplayer/steadyTone.ts
+--- a/src/multiplayer/steadyTone.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/multiplayer/steadyTone.ts	2026-12-03 05:49:35.752227979 +0000
+@@ -0,0 +1,141 @@
++/**
++ * Finding the microphone someone is singing into: which input holds one steady
++ * note for long enough that it can only be a person on purpose.
++ *
++ * Pure, with no audio, no timers and no store -- it is fed pitch samples and
++ * asked who has won, so every rule that decides *which* mic is picked is
++ * asserted directly. The listening itself (starting the captures, polling,
++ * the timeout) is micBinding.ts.
++ */
++
++export interface SteadyToneConfig {
++  /** How long one note has to hold, ms. */
++  holdMs: number
++  /**
++   * The longest silence a held note may have in it, ms. A breath, a consonant
++   * or one dropped analysis frame must not restart the count, but a pause that
++   * is really a stop must.
++   */
++  maxGapMs: number
++  /**
++   * How far the pitch may wander from the note's running average, in semitones.
++   * Vibrato and ordinary drift on a sustained note stay well inside this; a
++   * different note does not, and starts a new run.
++   */
++  toleranceSemitones: number
++  /** Frames the pitch detector is less sure of than this are not counted. */
++  minConfidence: number
++  /**
++   * Frames quieter than this (RMS amplitude, 0..1) are not counted: room tone
++   * and a distant voice are not someone singing into this mic. About -40 dBFS.
++   */
++  minRms: number
++  /**
++   * When one input reaches `holdMs`, any other that has held for at least this
++   * share of it is still in the running, and the louder wins. One voice reaches
++   * every mic in a room; the mic it is being sung *into* is the loudest.
++   */
++  contenderShare: number
++}
++
++export const DEFAULT_STEADY_TONE: SteadyToneConfig = {
++  holdMs: 3000,
++  maxGapMs: 350,
++  toleranceSemitones: 0.8,
++  minConfidence: 0.6,
++  minRms: 0.01,
++  contenderShare: 0.6,
++}
++
++/** One analysis frame from one input. */
++export interface ToneSample {
++  /** When the frame was taken, ms. */
++  t: number
++  hz: number
++  confidence: number
++  /** Level of the frame, 0..1. Left out by sources that do not report it; those frames are not filtered on level. */
++  rms?: number
++}
++
++export function hzToMidi(hz: number): number {
++  return 69 + 12 * Math.log2(hz / 440)
++}
++
++interface Run {
++  startT: number
++  lastT: number
++  meanMidi: number
++  frames: number
++  rmsSum: number
++}
++
++export interface SteadyToneDetector {
++  /** Offer one frame from the input called `key`. Frames that do not qualify are ignored (and do not extend a run). */
++  feed: (key: string, sample: ToneSample) => void
++  /** The input that has won as of `now`, or null if none has held a note for long enough yet. */
++  winner: (now: number) => string | null
++  /** How long `key` has been holding its current note, ms (0 if it is not). */
++  heldMs: (key: string, now: number) => number
++  reset: () => void
++}
++
++export function createSteadyToneDetector(overrides: Partial<SteadyToneConfig> = {}): SteadyToneDetector {
++  const config = { ...DEFAULT_STEADY_TONE, ...overrides }
++  const runs = new Map<string, Run>()
++
++  const alive = (run: Run, now: number) => now - run.lastT <= config.maxGapMs
++  const span = (run: Run) => run.lastT - run.startT
++
++  return {
++    feed(key, sample) {
++      if (!Number.isFinite(sample.hz) || sample.hz <= 0) return
++      if (!(sample.confidence >= config.minConfidence)) return
++      if (sample.rms !== undefined && !(sample.rms >= config.minRms)) return
++
++      const midi = hzToMidi(sample.hz)
++      const run = runs.get(key)
++      const continues =
++        run !== undefined &&
++        sample.t >= run.lastT &&
++        sample.t - run.lastT <= config.maxGapMs &&
++        Math.abs(midi - run.meanMidi) <= config.toleranceSemitones
++
++      if (run && continues) {
++        run.frames += 1
++        run.meanMidi += (midi - run.meanMidi) / run.frames
++        run.rmsSum += sample.rms ?? 0
++        run.lastT = sample.t
++        return
++      }
++      runs.set(key, { startT: sample.t, lastT: sample.t, meanMidi: midi, frames: 1, rmsSum: sample.rms ?? 0 })
++    },
++
++    winner(now) {
++      const live = [...runs.entries()].filter(([, run]) => alive(run, now))
++      if (!live.some(([, run]) => span(run) >= config.holdMs)) return null
++
++      const contenders = live.filter(([, run]) => span(run) >= config.holdMs * config.contenderShare)
++      let best: [string, Run] | null = null
++      const meanLevel = (run: Run) => run.rmsSum / run.frames
++      for (const entry of contenders) {
++        if (best === null) {
++          best = entry
++          continue
++        }
++        const louder = meanLevel(entry[1]) - meanLevel(best[1])
++        // Equal levels (sources without one report 0 for all): the longer hold wins.
++        if (louder > 1e-9 || (Math.abs(louder) <= 1e-9 && span(entry[1]) > span(best[1]))) best = entry
++      }
++      return best ? best[0] : null
++    },
++
++    heldMs(key, now) {
++      const run = runs.get(key)
++      return run && alive(run, now) ? span(run) : 0
++    },
++
++    reset() {
++      runs.clear()
++    },
++  }
++}
+diff -ruN a/src/multiplayer/store.ts b/src/multiplayer/store.ts
+--- a/src/multiplayer/store.ts	2026-12-03 05:49:35.509979648 +0000
++++ b/src/multiplayer/store.ts	2026-12-03 05:49:35.751214527 +0000
+@@ -1,7 +1,7 @@
+ import { create } from 'zustand'
+ import { isConfigured, toMicSlotArray, type ConfiguredMicSlot, type MicSlot } from './types'
+ import * as api from './api'
+-import { captureKeysForSlots, diffCaptureKeys } from './captureKey'
++import { captureKeyOfSlot, captureKeysForSlots, diffCaptureKeys, formatCaptureKey } from './captureKey'
+ import { usePitchStore } from '../audio/pitchStore'
+ 
+ interface MicSlotStoreState {
+@@ -21,6 +21,18 @@
+   runningCaptureKeys: string[]
+   /** Named holders that currently need the configured mics live. See `acquireCaptures`. */
+   captureHolders: string[]
++  /**
++   * Mic numbers that count as claimable although their input is gone, because
++   * a picked singer is still holding them (see `claimableMicNumbers`). In
++   * memory only, and only for the song being set up: never persisted.
++   */
++  pinnedSlots: number[]
++}
++
++/** What `bindSlotToInput` changed besides the mic it was asked to point. */
++export interface BindResult {
++  /** Mics that were on this input and have been cleared: nobody's input now. */
++  clearedSlots: number[]
+ }
+ 
+ interface MicSlotStore extends MicSlotStoreState {
+@@ -32,6 +44,25 @@
+   setSlotDevice: (slotNumber: number, deviceId: string | null, channelCount?: number) => Promise<void>
+   setSlotChannel: (slotNumber: number, channelIndex: number) => Promise<void>
+   clearSlot: (slotNumber: number) => Promise<void>
++  /**
++   * Point one mic at a specific input -- a device and a channel -- the way
++   * Settings would, and take that input away from any other mic that was on it.
++   *
++   * An input is one microphone: a second mic left on it would score two
++   * singers from one voice. The mics it is taken from are cleared (and saved
++   * cleared), exactly as if they had been cleared in Settings; their singers
++   * have no input until they link one. `heldSlots` are the mic numbers the
++   * picked singers hold right now: a cleared one of those is pinned, so its
++   * singer keeps their number meanwhile.
++   */
++  bindSlotToInput: (
++    slotNumber: number,
++    deviceId: string,
++    channelIndex: number,
++    heldSlots?: readonly number[],
++  ) => Promise<BindResult>
++  /** Keep only the pins that are still needed: those for mics in `heldSlots` with no input. */
++  prunePinnedSlots: (heldSlots: readonly number[]) => void
+   acquireCaptures: (owner: string) => Promise<void>
+   releaseCaptures: (owner: string) => Promise<void>
+ }
+@@ -41,6 +72,7 @@
+   bindings: [],
+   runningCaptureKeys: [],
+   captureHolders: [],
++  pinnedSlots: [],
+ }
+ 
+ /**
+@@ -59,8 +91,8 @@
+  */
+ export const useMicSlotStore = create<MicSlotStore>((set, get) => {
+   /** Write both `slots` and its derived `bindings` in one place, then re-sync captures. */
+-  async function applySlots(slots: MicSlot[]): Promise<void> {
+-    set({ slots, bindings: slots.filter(isConfigured) })
++  async function applySlots(slots: MicSlot[], patch: Partial<MicSlotStoreState> = {}): Promise<void> {
++    set({ slots, bindings: slots.filter(isConfigured), ...patch })
+     await syncCaptures()
+   }
+ 
+@@ -132,6 +164,45 @@
+       await writeSlot(slotNumber, () => ({ slotNumber, deviceId: null, channelIndex: 0 }))
+     },
+ 
++    bindSlotToInput: async (slotNumber, deviceId, channelIndex, heldSlots: readonly number[] = []) => {
++      const before = get().slots
++      if (!before.some((slot) => slot.slotNumber === slotNumber)) return { clearedSlots: [] }
++
++      const key = formatCaptureKey(deviceId, channelIndex)
++      const clearedSlots: number[] = []
++      const after = before.map((slot) => {
++        if (slot.slotNumber === slotNumber) return { slotNumber, deviceId, channelIndex }
++        if (captureKeyOfSlot(slot) === key) {
++          clearedSlots.push(slot.slotNumber)
++          return { slotNumber: slot.slotNumber, deviceId: null, channelIndex: 0 }
++        }
++        return slot
++      })
++
++      // Saved first, like every other edit: the store never shows a
++      // configuration the database does not have.
++      const changed = after.filter((slot, index) => slot !== before[index])
++      await Promise.all(changed.map(persistSlot))
++
++      // A pin is only for a mic with no input that someone is holding.
++      const pinned = new Set<number>(
++        get().pinnedSlots.filter((pin) => {
++          const slot = after[pin - 1]
++          return slot !== undefined && !isConfigured(slot)
++        }),
++      )
++      for (const cleared of clearedSlots) if (heldSlots.includes(cleared)) pinned.add(cleared)
++
++      await applySlots(after, { pinnedSlots: [...pinned].sort((a, b) => a - b) })
++      return { clearedSlots }
++    },
++
++    prunePinnedSlots: (heldSlots) => {
++      const current = get().pinnedSlots
++      const kept = current.filter((pin) => heldSlots.includes(pin))
++      if (kept.length !== current.length) set({ pinnedSlots: kept })
++    },
++
+     /**
+      * Start (and keep running) a capture for every configured mic slot.
+      *
+diff -ruN a/src/players/__tests__/Roster.test.tsx b/src/players/__tests__/Roster.test.tsx
+--- a/src/players/__tests__/Roster.test.tsx	2026-12-03 05:49:35.512175461 +0000
++++ b/src/players/__tests__/Roster.test.tsx	2026-12-03 05:49:35.753298147 +0000
+@@ -22,8 +22,8 @@
+ describe('Roster', () => {
+   it('renders a PlayerBadge (initials) for each player', () => {
+     render(<Roster />)
+-    expect(screen.getByText('A')).toBeInTheDocument()
+-    expect(screen.getByText('S')).toBeInTheDocument()
++    expect(screen.getByText('AL')).toBeInTheDocument()
++    expect(screen.getByText('SA')).toBeInTheDocument()
+   })
+ 
+   it('a create-player action opens the PlayerForm', async () => {
+diff -ruN a/src/players/__tests__/initials.test.ts b/src/players/__tests__/initials.test.ts
+--- a/src/players/__tests__/initials.test.ts	2026-12-03 05:49:35.512040761 +0000
++++ b/src/players/__tests__/initials.test.ts	2026-12-03 05:49:35.753111437 +0000
+@@ -6,8 +6,23 @@
+     expect(getInitials('Jane Doe')).toBe('JD')
+   })
+ 
+-  it('takes just one letter for a single-word name', () => {
+-    expect(getInitials('Zephyr')).toBe('Z')
++  it('takes the first two letters of a single-word name, so two people called Sam and Sofie differ', () => {
++    expect(getInitials('Zephyr')).toBe('ZE')
++    expect(getInitials('Sam')).toBe('SA')
++    expect(getInitials('Sofie')).toBe('SO')
++  })
++
++  it('is just one letter for a one-letter name', () => {
++    expect(getInitials('Q')).toBe('Q')
++  })
++
++  it('does not cut a name that starts with an emoji or an astral letter in half', () => {
++    expect(getInitials('\u{1F3A4}Mic')).toBe('\u{1F3A4}M')
++    expect(getInitials('\u{1D4D0}b')).toBe('\u{1D4D0}B')
++  })
++
++  it('still uses the first and last word for a name with several', () => {
++    expect(getInitials('Jan van der Berg')).toBe('JB')
+   })
+ 
+   it('trims and collapses extra whitespace', () => {
+diff -ruN a/src/players/initials.ts b/src/players/initials.ts
+--- a/src/players/initials.ts	2026-12-03 05:49:35.511548121 +0000
++++ b/src/players/initials.ts	2026-12-03 05:49:35.752810399 +0000
+@@ -1,7 +1,17 @@
+-/** "Jane Doe" -> "JD"; "Zephyr" -> "Z"; "" -> "". Used as the PlayerBadge default before a photo exists. */
++/**
++ * What a player's avatar shows before they have a photo.
++ *
++ * "Jane Doe" -> "JD" (first and last word); "Zephyr" -> "ZE" (the first two
++ * letters); "Q" -> "Q"; "" -> "". Two letters even for a single name: one
++ * letter is the same for every Sam, Sofie and Sven in the room, and on the
++ * Player Selection screen that is the only thing telling the badges apart.
++ *
++ * Counted in characters, not UTF-16 units, so a name that starts with an emoji
++ * or an astral-plane letter is not cut in half.
++ */
+ export function getInitials(name: string): string {
+   const words = name.trim().split(/\s+/).filter(Boolean)
+   if (words.length === 0) return ''
+-  if (words.length === 1) return words[0][0].toUpperCase()
+-  return (words[0][0] + words[words.length - 1][0]).toUpperCase()
++  if (words.length === 1) return Array.from(words[0]).slice(0, 2).join('').toUpperCase()
++  return (Array.from(words[0])[0] + Array.from(words[words.length - 1])[0]).toUpperCase()
+ }
+diff -ruN a/src/session/MicBindButton.tsx b/src/session/MicBindButton.tsx
+--- a/src/session/MicBindButton.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/session/MicBindButton.tsx	2026-12-03 05:49:35.757698969 +0000
+@@ -0,0 +1,66 @@
++import { motion } from 'framer-motion'
++import { springTransition } from '../design/tokens'
++
++interface MicBindButtonProps {
++  /** What it says: "Player 2 \u{1F3A4}", or the listening prompt while it listens. */
++  label: string
++  /** Read out in full by a screen reader; the label alone is too terse. */
++  ariaLabel: string
++  /** The mic's own colour. */
++  color: string
++  height: number
++  fontSize: number
++  /** Listening for a steady note right now. */
++  listening: boolean
++  /** The mic has an input behind it. Without one the button is hollow, so "no microphone" is visible, not just absent. */
++  bound: boolean
++  reducedMotion: boolean
++  onClick: () => void
++}
++
++/**
++ * The picked singer's "Player N" label, as a button: press it and sing a steady
++ * note into the microphone you want to use, and the app links that microphone
++ * to this player (see useMicBinding).
++ *
++ * Full width and as tall as a comfortable press target, because it is pressed
++ * from a couch with a pad or a thumb. Filled when the mic has an input, hollow
++ * and dashed when it has none, pulsing while it listens.
++ */
++export function MicBindButton({ label, ariaLabel, color, height, fontSize, listening, bound, reducedMotion, onClick }: MicBindButtonProps) {
++  const filled = bound || listening
++  return (
++    <motion.button
++      type="button"
++      data-testid="mic-number-badge"
++      data-listening={listening}
++      data-bound={bound}
++      aria-label={ariaLabel}
++      aria-busy={listening || undefined}
++      onClick={onClick}
++      initial={reducedMotion ? false : { opacity: 0, scale: 0.7, y: 6 }}
++      animate={{ opacity: 1, scale: 1, y: 0 }}
++      whileTap={reducedMotion ? undefined : { scale: 0.96 }}
++      transition={springTransition('tvOS', reducedMotion)}
++      className={listening && !reducedMotion ? 'animate-pulse' : undefined}
++      style={{
++        width: '100%',
++        minHeight: height,
++        padding: `0 ${Math.round(fontSize * 0.8)}px`,
++        borderRadius: 999,
++        border: filled ? 'none' : `2px dashed ${color}`,
++        background: filled ? color : 'transparent',
++        color: filled ? '#08080b' : color,
++        fontSize,
++        fontWeight: 800,
++        lineHeight: 1,
++        whiteSpace: 'nowrap',
++        overflow: 'hidden',
++        textOverflow: 'ellipsis',
++        cursor: 'pointer',
++      }}
++    >
++      {label}
++    </motion.button>
++  )
++}
+diff -ruN a/src/session/MicBindNotice.tsx b/src/session/MicBindNotice.tsx
+--- a/src/session/MicBindNotice.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/session/MicBindNotice.tsx	2026-12-03 05:49:35.757717575 +0000
+@@ -0,0 +1,68 @@
++import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
++import { Panel } from '../design/primitives/GlassPanel'
++import { springTransition } from '../design/tokens'
++import { useT } from '../i18n'
++import type { BindNotice } from './useMicBinding'
++
++interface MicBindNoticeProps {
++  notice: BindNotice | null
++}
++
++/**
++ * The short message in the middle of the screen once a microphone has been
++ * linked (or none was heard): which player now uses which microphone, and who
++ * lost theirs to it. It takes no input and goes away by itself, so nobody has
++ * to dismiss it with a microphone in one hand.
++ */
++export function MicBindNotice({ notice }: MicBindNoticeProps) {
++  const t = useT()
++  const reduceMotion = useReducedMotion()
++
++  return (
++    <div
++      className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center p-6"
++      data-testid="mic-bind-notice-layer"
++    >
++      <AnimatePresence>
++        {notice && (
++          <motion.div
++            key={notice.id}
++            role="status"
++            aria-live="polite"
++            data-testid="mic-bind-notice"
++            data-kind={notice.kind}
++            initial={reduceMotion ? false : { opacity: 0, scale: 0.92, y: 12 }}
++            animate={{ opacity: 1, scale: 1, y: 0 }}
++            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -8 }}
++            transition={springTransition('panelEnter', Boolean(reduceMotion))}
++          >
++            <Panel variant="glass" className="max-w-[32rem] px-8 py-6 text-center">
++              {notice.kind === 'linked' ? (
++                <>
++                  <p className="text-2xl font-bold text-[var(--ae-text-primary)]">
++                    {t('assign.bind.linked', {
++                      player: t('assign.player', { number: notice.playerNumber }),
++                      mic: notice.micName,
++                    })}
++                  </p>
++                  {notice.lostPlayers.length > 0 && (
++                    <p className="mt-2 text-base font-semibold text-[var(--ae-text-secondary)]">
++                      {t('assign.bind.cleared', {
++                        players: notice.lostPlayers.map((number) => t('assign.player', { number })).join(', '),
++                      })}
++                    </p>
++                  )}
++                </>
++              ) : (
++                <>
++                  <p className="text-2xl font-bold text-[var(--ae-text-primary)]">{t('assign.bind.none')}</p>
++                  <p className="mt-2 text-base font-semibold text-[var(--ae-text-secondary)]">{t('assign.bind.noneHint')}</p>
++                </>
++              )}
++            </Panel>
++          </motion.div>
++        )}
++      </AnimatePresence>
++    </div>
++  )
++}
+diff -ruN a/src/session/SelectablePlayerBadge.tsx b/src/session/SelectablePlayerBadge.tsx
+--- a/src/session/SelectablePlayerBadge.tsx	2026-12-03 05:49:35.515763613 +0000
++++ b/src/session/SelectablePlayerBadge.tsx	2026-12-03 05:49:35.754722756 +0000
+@@ -4,6 +4,7 @@
+ import { BORDER_RADIUS_PERCENT, PlayerBadge } from '../players/PlayerBadge'
+ import { NEUTRAL_FALLBACK_COLOR } from '../players/colors'
+ import { micRimColor, springTransition } from '../design/tokens'
++import { MicBindButton } from './MicBindButton'
+ import { MicLevelRing } from './MicLevelRing'
+ import { maxRingExtraFor } from './micRing'
+ import { PRESS_SCALE, pressMotion } from '../design/motion'
+@@ -24,6 +25,17 @@
+    */
+   micDeviceId?: string | null
+   micChannelIndex?: number
++  /** The mic has an input behind it (default). Without one, its button is drawn hollow. */
++  micBound?: boolean
++  /** Listening for a steady note to link a microphone to this player. */
++  bindListening?: boolean
++  /** Seconds left to sing while listening, or null while the inputs are still opening. */
++  bindSecondsLeft?: number | null
++  /**
++   * Pressing the mic label links a microphone by sound. Leave out and the label
++   * is plain text, as before.
++   */
++  onBindMic?: () => void
+   /** Edge of the square this card occupies in layout, unscaled. */
+   size: number
+   /** Every mic is taken and this player is not holding one. */
+@@ -39,12 +51,24 @@
+   return Math.max(3, Math.round(size * 0.02))
+ }
+ 
++/**
++ * Height of the row above the avatar that holds the "Player N" button: as tall
++ * as a comfortable press target, and never less than the label it replaced.
++ */
++export function micRowHeightFor(size: number): number {
++  return Math.max(34, Math.round(size * 0.2))
++}
++
+ export function SelectablePlayerBadge({
+   name,
+   avatarUrl,
+   micNumber,
+   micDeviceId = null,
+   micChannelIndex = 0,
++  micBound = true,
++  bindListening = false,
++  bindSecondsLeft = null,
++  onBindMic,
+   size,
+   disabled = false,
+   onClick,
+@@ -65,154 +89,182 @@
+   // Centre-origin growth reaches down toward the caption as far as it reaches
+   // up into the row gutter, so the text needs the same clearance the gutter has.
+   const scaleClearance = Math.ceil(size * 0.05)
+-  const micFontSize = Math.max(11, Math.round(size * 0.085))
++  const micFontSize = Math.max(12, Math.round(size * 0.09))
+   const nameFontSize = Math.max(12, Math.round(size * 0.09))
+-  const micRowHeight = Math.round(micFontSize * 2.1)
++  const micRowHeight = micRowHeightFor(size)
++  const playerLabel = selected ? t('assign.player', { number: micNumber }) : ''
+ 
+   return (
+-    <motion.button
+-      type="button"
+-      data-testid="selectable-player-badge"
+-      // The gesture lives on the whole card so hovering the name counts, but
+-      // only the avatar actually grows -- see the rim's variants below. Text
+-      // that scales just goes soft. The empty `variants` is what makes this a
+-      // variant node, so the gesture label reaches the rim.
+-      variants={{}}
+-      whileHover={reduceMotion || disabled ? undefined : 'hover'}
+-      whileTap={reduceMotion || disabled ? undefined : 'tap'}
+-      data-selected={selected}
+-      {...(selected ? { 'data-mic-number': String(micNumber) } : {})}
+-      // The untranslated name, for the audience mirror (src/audience/assignSelectionMirror.ts):
+-      // the aria-label is translated and cannot be relied on to contain it.
+-      data-player-name={name}
+-      // A multi-select toggle, so the state is announced rather than only drawn.
+-      aria-pressed={selected}
+-      aria-disabled={disabled || undefined}
+-      aria-label={selected ? t('assign.badge.label', { name, number: micNumber }) : name}
+-      onClick={() => {
+-        if (disabled) return
+-        onClick()
+-      }}
+-      // A fixed footprint in both axes, identical selected or not: everything
+-      // that grows below grows by transform, inside the gutter that
+-      // assignLayout sizes for it. Nothing here reflows the grid.
+-      style={{
+-        width: size,
+-        display: 'flex',
+-        flexDirection: 'column',
+-        alignItems: 'center',
+-        gap: 4,
+-        padding: 0,
+-        border: 'none',
+-        background: 'transparent',
+-        cursor: disabled ? 'default' : 'pointer',
+-        opacity: disabled ? 0.45 : 1,
+-      }}
+-    >
+-      {/* Always rendered, so picking someone adds a mic badge without moving
++    // The label above the avatar is its own button -- a button inside the card's
++    // button would be invalid and unreachable -- so the two sit side by side in
++    // a cell of the same fixed footprint the card had alone.
++    <span data-testid="selectable-player-cell" style={{ width: size, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
++      {/* Always rendered, so picking someone adds the label without moving
+           anything. The number is the identifier; the colour is reinforcement. */}
+       <span
+         data-testid="mic-badge-row"
+-        style={{ minHeight: micRowHeight, display: 'flex', alignItems: 'center' }}
++        style={{ minHeight: micRowHeight, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+       >
+-        {selected && (
+-          <motion.span
+-            data-testid="mic-number-badge"
+-            initial={reduceMotion ? false : { opacity: 0, scale: 0.7, y: 6 }}
+-            animate={{ opacity: 1, scale: 1, y: 0 }}
+-            transition={springTransition('tvOS', Boolean(reduceMotion))}
+-            style={{
+-              background: rimColor,
+-              color: '#08080b',
+-              borderRadius: 999,
+-              padding: `${Math.round(micFontSize * 0.28)}px ${Math.round(micFontSize * 0.8)}px`,
+-              fontSize: micFontSize,
+-              fontWeight: 800,
+-              lineHeight: 1,
+-              whiteSpace: 'nowrap',
+-            }}
+-          >
+-            {t('assign.mic', { number: micNumber })}
+-          </motion.span>
+-        )}
++        {selected &&
++          (onBindMic ? (
++            <MicBindButton
++              label={
++                bindListening
++                  ? bindSecondsLeft === null
++                    ? t('assign.bind.listeningStart')
++                    : t('assign.bind.listeningShort', { seconds: bindSecondsLeft })
++                  : `${playerLabel} \u{1F3A4}`
++              }
++              ariaLabel={
++                bindListening ? t('assign.bind.listening', { player: playerLabel }) : t('assign.bind.label', { player: playerLabel })
++              }
++              color={rimColor}
++              height={micRowHeight}
++              fontSize={micFontSize}
++              listening={bindListening}
++              bound={micBound}
++              reducedMotion={Boolean(reduceMotion)}
++              onClick={onBindMic}
++            />
++          ) : (
++            <motion.span
++              data-testid="mic-number-badge"
++              initial={reduceMotion ? false : { opacity: 0, scale: 0.7, y: 6 }}
++              animate={{ opacity: 1, scale: 1, y: 0 }}
++              transition={springTransition('tvOS', Boolean(reduceMotion))}
++              style={{
++                background: rimColor,
++                color: '#08080b',
++                borderRadius: 999,
++                padding: `${Math.round(micFontSize * 0.28)}px ${Math.round(micFontSize * 0.8)}px`,
++                fontSize: micFontSize,
++                fontWeight: 800,
++                lineHeight: 1,
++                whiteSpace: 'nowrap',
++              }}
++            >
++              {`${playerLabel} \u{1F3A4}`}
++            </motion.span>
++          ))}
+       </span>
+ 
+-      {/* The rim is a border *inside* this card's own box, not an outset ring.
+-          An outset ring would sit in the same 0-6px band as the app's couch
+-          focus outline -- and mic 1's rim is literally the same cyan -- so the
+-          two would read as one another. Drawn inside, the focus outline still
+-          has clear air all the way around the card, and nothing clips it. */}
+-      <motion.span
+-        data-testid="badge-rim"
+-        // Border colour eases in CSS rather than through framer: the scale is
+-        // already a spring on this element, and an overshooting colour is not a
+-        // thing. `motion-reduce` turns the fade into a cut.
+-        className="transition-[border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+-        // Selected sits a little larger; hover and press are the app's shared
+-        // press feel on top of that. Never past MAX_SELECTED_SCALE: assignLayout
+-        // sizes the gutter for that much growth on both neighbours at once.
+-        variants={{
+-          rest: { scale: restScale },
+-          hover: { scale: restScale * PRESS_SCALE.hover },
+-          tap: { scale: restScale * PRESS_SCALE.tap },
++  return (
++      <motion.button
++        type="button"
++        data-testid="selectable-player-badge"
++        // The gesture lives on the whole card so hovering the name counts, but
++        // only the avatar actually grows -- see the rim's variants below. Text
++        // that scales just goes soft. The empty `variants` is what makes this a
++        // variant node, so the gesture label reaches the rim.
++        variants={{}}
++        whileHover={reduceMotion || disabled ? undefined : 'hover'}
++        whileTap={reduceMotion || disabled ? undefined : 'tap'}
++        data-selected={selected}
++        {...(selected ? { 'data-mic-number': String(micNumber) } : {})}
++        // The untranslated name, for the audience mirror (src/audience/assignSelectionMirror.ts):
++        // the aria-label is translated and cannot be relied on to contain it.
++        data-player-name={name}
++        // A multi-select toggle, so the state is announced rather than only drawn.
++        aria-pressed={selected}
++        aria-disabled={disabled || undefined}
++        aria-label={selected ? t('assign.badge.label', { name, number: micNumber }) : name}
++        onClick={() => {
++          if (disabled) return
++          onClick()
+         }}
+-        initial={false}
+-        animate="rest"
+-        transition={reduceMotion ? { duration: 0 } : pressMotion.transition}
++        // A fixed footprint in both axes, identical selected or not: everything
++        // that grows below grows by transform, inside the gutter that
++        // assignLayout sizes for it. Nothing here reflows the grid.
+         style={{
+           width: size,
+-          height: size,
+           display: 'flex',
++          flexDirection: 'column',
+           alignItems: 'center',
+-          justifyContent: 'center',
+-          boxSizing: 'border-box',
+-          borderStyle: 'solid',
+-          borderWidth: rimWidth,
+-          borderColor: rimColor,
+-          borderRadius: rimRadius,
+-          padding: rimInset - rimWidth,
+-          // The level ring below is positioned against this box.
+-          position: 'relative',
++          gap: 4,
++          padding: 0,
++          border: 'none',
++          background: 'transparent',
++          cursor: disabled ? 'default' : 'pointer',
++          opacity: disabled ? 0.45 : 1,
+         }}
+       >
+-        {/* Unselected profiles are neutral: no profile owns a colour here. The
+-            selected one takes its mic's, which also lights PlayerBadge's glow
+-            so exactly one card in the grid is glowing. */}
+-        <PlayerBadge
+-          name={name}
+-          color={selected ? rimColor : NEUTRAL_FALLBACK_COLOR}
+-          avatarUrl={avatarUrl}
+-          size={avatarSize}
+-        />
+-        {/* The rim thickening with the picked player's microphone. After the
+-            avatar, so it paints over its edge rather than under it. */}
+-        {selected && (
+-          <MicLevelRing
+-            deviceId={micDeviceId}
+-            channelIndex={micChannelIndex}
+-            color={rimColor}
+-            radius={Math.max(0, rimRadius - rimWidth)}
+-            maxExtraPx={maxRingExtraFor(size)}
+-            reducedMotion={Boolean(reduceMotion)}
++        {/* The rim is a border *inside* this card's own box, not an outset ring.
++            An outset ring would sit in the same 0-6px band as the app's couch
++            focus outline -- and mic 1's rim is literally the same cyan -- so the
++            two would read as one another. Drawn inside, the focus outline still
++            has clear air all the way around the card, and nothing clips it. */}
++        <motion.span
++          data-testid="badge-rim"
++          // Border colour eases in CSS rather than through framer: the scale is
++          // already a spring on this element, and an overshooting colour is not a
++          // thing. `motion-reduce` turns the fade into a cut.
++          className="transition-[border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
++          // Selected sits a little larger; hover and press are the app's shared
++          // press feel on top of that. Never past MAX_SELECTED_SCALE: assignLayout
++          // sizes the gutter for that much growth on both neighbours at once.
++          variants={{
++            rest: { scale: restScale },
++            hover: { scale: restScale * PRESS_SCALE.hover },
++            tap: { scale: restScale * PRESS_SCALE.tap },
++          }}
++          initial={false}
++          animate="rest"
++          transition={reduceMotion ? { duration: 0 } : pressMotion.transition}
++          style={{
++            width: size,
++            height: size,
++            display: 'flex',
++            alignItems: 'center',
++            justifyContent: 'center',
++            boxSizing: 'border-box',
++            borderStyle: 'solid',
++            borderWidth: rimWidth,
++            borderColor: rimColor,
++            borderRadius: rimRadius,
++            padding: rimInset - rimWidth,
++            // The level ring below is positioned against this box.
++            position: 'relative',
++          }}
++        >
++          {/* Unselected profiles are neutral: no profile owns a colour here. The
++              selected one takes its mic's, which also lights PlayerBadge's glow
++              so exactly one card in the grid is glowing. */}
++          <PlayerBadge
++            name={name}
++            color={selected ? rimColor : NEUTRAL_FALLBACK_COLOR}
++            avatarUrl={avatarUrl}
++            size={avatarSize}
+           />
+-        )}
+-      </motion.span>
++          {/* The rim thickening with the picked player's microphone. After the
++              avatar, so it paints over its edge rather than under it. */}
++          {selected && (
++            <MicLevelRing
++              deviceId={micDeviceId}
++              channelIndex={micChannelIndex}
++              color={rimColor}
++              radius={Math.max(0, rimRadius - rimWidth)}
++              maxExtraPx={maxRingExtraFor(size)}
++              reducedMotion={Boolean(reduceMotion)}
++            />
++          )}
++        </motion.span>
+ 
+-      <span
+-        style={{
+-          marginTop: scaleClearance,
+-          maxWidth: size,
+-          overflow: 'hidden',
+-          textOverflow: 'ellipsis',
+-          whiteSpace: 'nowrap',
+-          fontSize: nameFontSize,
+-          fontWeight: 600,
+-          lineHeight: 1.2,
+-          color: selected ? 'var(--ae-text-primary)' : 'var(--ae-text-secondary)',
+-        }}
+-      >
+-        {name}
+-      </span>
+-    </motion.button>
++        <span
++          style={{
++            marginTop: scaleClearance,
++            maxWidth: size,
++            overflow: 'hidden',
++            textOverflow: 'ellipsis',
++            whiteSpace: 'nowrap',
++            fontSize: nameFontSize,
++            fontWeight: 600,
++            lineHeight: 1.2,
++            color: selected ? 'var(--ae-text-primary)' : 'var(--ae-text-secondary)',
++          }}
++        >
++          {name}
++        </span>
++      </motion.button>
++    </span>
+   )
+ }
+diff -ruN a/src/session/SessionAssign.tsx b/src/session/SessionAssign.tsx
+--- a/src/session/SessionAssign.tsx	2026-12-03 05:49:35.515825844 +0000
++++ b/src/session/SessionAssign.tsx	2026-12-03 05:49:35.754731865 +0000
+@@ -13,7 +13,10 @@
+ import { BackButton } from '../scenes/SceneHeader'
+ import { FOCUS_RING_EXTENT, MAX_SELECTED_SCALE, assignGridFor, columnsFor } from './assignLayout'
+ import { claimableMicNumbers, micNumberFor, toggleMicAssignment } from '../multiplayer/slots'
++import { isConfigured } from '../multiplayer/types'
+ import { useMicSlotStore } from '../multiplayer/store'
++import { MicBindNotice } from './MicBindNotice'
++import { useMicBinding } from './useMicBinding'
+ import { setAudienceAssignSelection } from '../audience/audienceBroadcast'
+ import { tokens } from '../design/tokens'
+ import { useT, type TFunction } from '../i18n'
+@@ -84,6 +87,8 @@
+     return () => setAudienceAssignSelection(null)
+   }, [selectedIds])
+   const slots = useMicSlotStore((state) => state.slots)
++  // Mics whose input was taken by someone else's link while a singer still holds them (see claimableMicNumbers).
++  const pinnedSlots = useMicSlotStore((state) => state.pinnedSlots)
+   const reduceMotion = useReducedMotion()
+   const viewport = useViewportSize()
+ 
+@@ -125,13 +130,40 @@
+   // growth and the couch focus outline clear of its edges.
+   const edgeClearance = Math.ceil((grid.badgeSize * (MAX_SELECTED_SCALE - 1)) / 2) + FOCUS_RING_EXTENT + 2
+   // Only mics with hardware behind them; all eight on a never-configured rig (slots.ts).
+-  const claimable = claimableMicNumbers(slots)
++  const claimable = claimableMicNumbers(slots, pinnedSlots)
+   const micsFull = selectedIds.length >= claimable.length
++  // The mic number each picked singer holds, and which of those have lost their
++  // input to another singer's link: those cannot be scored until relinked.
++  const heldSlots = selectedIds.flatMap((id) => {
++    const held = micNumberFor(selectedIds, id, claimable)
++    return held === null ? [] : [held]
++  })
++  const unlinkedSlots = heldSlots.filter((held) => pinnedSlots.includes(held) && !isConfigured(slots[held - 1]))
++  const binding = useMicBinding(heldSlots)
++  const heldKey = heldSlots.join(',')
++  const { listeningFor, cancel: cancelBinding } = binding
++
++  // A pin only lasts while someone holds that mic: on arriving (nobody picked
++  // yet, so nothing from an earlier song survives) and whenever the line-up changes.
++  useEffect(() => {
++    useMicSlotStore.getState().prunePinnedSlots(heldKey === '' ? [] : heldKey.split(',').map(Number))
++  }, [heldKey])
++
++  // Un-picking a singer ends the search for their microphone.
++  useEffect(() => {
++    if (listeningFor !== null && !heldSlots.includes(listeningFor)) cancelBinding()
++    // heldSlots is read through its key: it is a new array on every render.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [listeningFor, heldKey, cancelBinding])
+   // Solo/Duet: one per claimable mic. Versus: two, and no fewer to start.
+   const maxSingers = maxSingersFor(mode, claimable.length)
+   const lineupFull = selectedIds.length >= maxSingers
+-  const canStart = canStartWith(mode, selectedIds.length)
++  const canStart = canStartWith(mode, selectedIds.length) && unlinkedSlots.length === 0
+   const footerHint = (() => {
++    if (unlinkedSlots.length > 0) {
++      const players = unlinkedSlots.map((held) => t('assign.player', { number: held })).join(', ')
++      return { id: 'session-assign-unlinked', text: t('assign.bind.needsLink', { players }) }
++    }
+     if (!isVersus) return micsFull ? { id: 'session-assign-full', text: t('assign.full', { count: claimable.length }) } : null
+     if (claimable.length < VERSUS_SINGER_COUNT) {
+       return { id: 'session-assign-versus-mics', text: t('assign.versus.needsTwoMics') }
+@@ -231,6 +263,17 @@
+                         micNumber={micNumber}
+                         micDeviceId={micNumber === null ? null : (slots[micNumber - 1]?.deviceId ?? null)}
+                         micChannelIndex={micNumber === null ? 0 : (slots[micNumber - 1]?.channelIndex ?? 0)}
++                        micBound={micNumber === null ? true : isConfigured(slots[micNumber - 1])}
++                        bindListening={micNumber !== null && binding.listeningFor === micNumber}
++                        bindSecondsLeft={binding.secondsLeft}
++                        onBindMic={
++                          micNumber === null
++                            ? undefined
++                            : () => {
++                                playSfx('click')
++                                binding.toggle(micNumber)
++                              }
++                        }
+                         size={grid.badgeSize}
+                         disabled={lineupFull && !selectedIds.includes(player.id)}
+                         onClick={() => toggle(player.id)}
+@@ -310,6 +353,9 @@
+           </div>
+         </motion.footer>
+       )}
++
++      {/* Which microphone just went to which player: a few seconds, mid-screen. */}
++      <MicBindNotice notice={binding.notice} />
+     </motion.div>
+   )
+ }
+diff -ruN a/src/session/__tests__/MicBindNotice.test.tsx b/src/session/__tests__/MicBindNotice.test.tsx
+--- a/src/session/__tests__/MicBindNotice.test.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/session/__tests__/MicBindNotice.test.tsx	2026-12-03 05:49:35.757676590 +0000
+@@ -0,0 +1,51 @@
++import { render, screen } from '@testing-library/react'
++import { describe, expect, it } from 'vitest'
++import { MicBindNotice } from '../MicBindNotice'
++
++describe('MicBindNotice', () => {
++  it('shows nothing when there is nothing to say', () => {
++    render(<MicBindNotice notice={null} />)
++    expect(screen.queryByTestId('mic-bind-notice')).not.toBeInTheDocument()
++  })
++
++  it('says which player now uses which microphone', () => {
++    render(<MicBindNotice notice={{ id: 1, kind: 'linked', playerNumber: 2, micName: 'Blue Yeti', lostPlayers: [] }} />)
++
++    expect(screen.getByTestId('mic-bind-notice')).toHaveTextContent('Player 2 now uses Blue Yeti')
++  })
++
++  it('says who lost their microphone to it', () => {
++    render(<MicBindNotice notice={{ id: 1, kind: 'linked', playerNumber: 2, micName: 'Blue Yeti', lostPlayers: [1, 3] }} />)
++
++    expect(screen.getByTestId('mic-bind-notice')).toHaveTextContent('Link a new microphone for Player 1, Player 3.')
++  })
++
++  it('adds nothing about lost microphones when nobody lost one', () => {
++    render(<MicBindNotice notice={{ id: 1, kind: 'linked', playerNumber: 2, micName: 'Blue Yeti', lostPlayers: [] }} />)
++
++    expect(screen.getByTestId('mic-bind-notice')).not.toHaveTextContent(/link a new microphone/i)
++  })
++
++  it('says when no steady note was heard, and what to do', () => {
++    render(<MicBindNotice notice={{ id: 1, kind: 'none', playerNumber: 2 }} />)
++
++    expect(screen.getByTestId('mic-bind-notice')).toHaveTextContent('No steady note heard')
++    expect(screen.getByTestId('mic-bind-notice')).toHaveTextContent(/hold one note for 3 seconds/i)
++  })
++
++  it('is announced politely and takes no input, so it never gets in the way of a microphone in the other hand', () => {
++    render(<MicBindNotice notice={{ id: 1, kind: 'none', playerNumber: 2 }} />)
++
++    expect(screen.getByRole('status')).toBeInTheDocument()
++    expect(screen.getByTestId('mic-bind-notice-layer').className).toContain('pointer-events-none')
++  })
++
++  it('sits in the middle of the screen', () => {
++    render(<MicBindNotice notice={null} />)
++
++    const layer = screen.getByTestId('mic-bind-notice-layer').className
++    expect(layer).toContain('fixed')
++    expect(layer).toContain('items-center')
++    expect(layer).toContain('justify-center')
++  })
++})
+diff -ruN a/src/session/__tests__/SelectablePlayerBadge.test.tsx b/src/session/__tests__/SelectablePlayerBadge.test.tsx
+--- a/src/session/__tests__/SelectablePlayerBadge.test.tsx	2026-12-03 05:49:35.518812707 +0000
++++ b/src/session/__tests__/SelectablePlayerBadge.test.tsx	2026-12-03 05:49:35.756072737 +0000
+@@ -1,6 +1,6 @@
+ import { act, render, screen, fireEvent } from '@testing-library/react'
+ import { afterEach, describe, it, expect, vi } from 'vitest'
+-import { SelectablePlayerBadge } from '../SelectablePlayerBadge'
++import { SelectablePlayerBadge, micRowHeightFor } from '../SelectablePlayerBadge'
+ import { MIC_RIM_COLORS } from '../../design/tokens'
+ import { BORDER_RADIUS_PERCENT } from '../../players/PlayerBadge'
+ import { usePitchStore } from '../../audio/pitchStore'
+@@ -60,13 +60,13 @@
+   it('names the mic in readable text, not colour alone', () => {
+     renderBadge({ micNumber: 3 })
+ 
+-    expect(screen.getByTestId('mic-number-badge')).toHaveTextContent(/^mic 3$/i)
++    expect(screen.getByTestId('mic-number-badge')).toHaveTextContent(/^player 3\s*\u{1F3A4}$/iu)
+   })
+ 
+   it('reads the mic number out as part of the accessible name', () => {
+     renderBadge({ micNumber: 3 })
+ 
+-    expect(screen.getByRole('button', { name: /alex.*mic 3/i })).toBeInTheDocument()
++    expect(screen.getByRole('button', { name: /alex.*player 3/i })).toBeInTheDocument()
+   })
+ 
+   it('shows no mic badge until the player is picked', () => {
+@@ -272,3 +272,107 @@
+     expect(screen.getByTestId('selectable-player-badge').style.width).toBe('190px')
+   })
+ })
++
++/**
++ * The label above a picked player is a button: press it and sing, and the app
++ * links the microphone you sing into to this player (useMicBinding).
++ */
++describe('SelectablePlayerBadge mic linking', () => {
++  it('says "Player N" followed by a microphone, as a button, once picked', () => {
++    renderBadge({ micNumber: 2, onBindMic: () => {} })
++
++    const button = screen.getByRole('button', { name: /link a microphone to player 2/i })
++    expect(button).toHaveTextContent(/^Player 2\s*\u{1F3A4}$/u)
++    expect(button).toBe(screen.getByTestId('mic-number-badge'))
++  })
++
++  it('is plain text, not a button, when nothing is listening for presses', () => {
++    renderBadge({ micNumber: 2 })
++
++    expect(screen.getByTestId('mic-number-badge').tagName).not.toBe('BUTTON')
++    expect(screen.queryByRole('button', { name: /link a microphone/i })).not.toBeInTheDocument()
++  })
++
++  it('has no button on a player nobody has picked', () => {
++    renderBadge({ micNumber: null, onBindMic: () => {} })
++
++    expect(screen.queryByRole('button', { name: /link a microphone/i })).not.toBeInTheDocument()
++  })
++
++  it('links the mic when pressed, without also toggling the player', () => {
++    const onBindMic = vi.fn()
++    const onClick = vi.fn()
++    renderBadge({ micNumber: 2, onBindMic, onClick })
++
++    fireEvent.click(screen.getByRole('button', { name: /link a microphone to player 2/i }))
++
++    expect(onBindMic).toHaveBeenCalledTimes(1)
++    expect(onClick).not.toHaveBeenCalled()
++  })
++
++  it('does not nest one button in another: the card and the mic button are siblings', () => {
++    renderBadge({ micNumber: 2, onBindMic: () => {} })
++
++    const card = screen.getByTestId('selectable-player-badge')
++    expect(card.querySelector('button')).toBeNull()
++    expect(card.closest('button')).toBe(card)
++  })
++
++  it('shows the time left to sing while it listens, and reads out what to do', () => {
++    renderBadge({ micNumber: 2, onBindMic: () => {}, bindListening: true, bindSecondsLeft: 7 })
++
++    const button = screen.getByTestId('mic-number-badge')
++    expect(button).toHaveTextContent('Sing\u2026 7')
++    expect(button).toHaveAttribute('data-listening', 'true')
++    expect(button).toHaveAttribute('aria-busy', 'true')
++    expect(button).toHaveAccessibleName(/sing a steady note/i)
++  })
++
++  it('says it is listening before the inputs have opened, when there is no countdown yet', () => {
++    renderBadge({ micNumber: 2, onBindMic: () => {}, bindListening: true, bindSecondsLeft: null })
++
++    expect(screen.getByTestId('mic-number-badge')).toHaveTextContent('Listening\u2026')
++  })
++
++  it('is hollow when the mic has no input, so "no microphone" is visible', () => {
++    renderBadge({ micNumber: 2, onBindMic: () => {}, micBound: false })
++
++    const button = screen.getByTestId('mic-number-badge')
++    expect(button).toHaveAttribute('data-bound', 'false')
++    expect(button.style.background).toBe('transparent')
++    expect(button.style.border).toContain('dashed')
++  })
++
++  it('is filled when the mic has an input', () => {
++    renderBadge({ micNumber: 2, onBindMic: () => {}, micBound: true })
++
++    const button = screen.getByTestId('mic-number-badge')
++    expect(button).toHaveAttribute('data-bound', 'true')
++    expect(button.style.background).not.toBe('transparent')
++  })
++
++  it('is a comfortable press target: as wide as the avatar and at least 34px tall', () => {
++    renderBadge({ micNumber: 2, onBindMic: () => {}, size: 190 })
++
++    const button = screen.getByTestId('mic-number-badge')
++    expect(button.style.width).toBe('100%')
++    expect(Number.parseFloat(button.style.minHeight)).toBeGreaterThanOrEqual(34)
++  })
++
++  it('keeps the badge\'s footprint when picked: the row above the avatar is reserved either way', () => {
++    const { rerender } = renderBadge({ micNumber: null, size: 190 })
++    const rowBefore = screen.getByTestId('mic-badge-row').style.minHeight
++    const cellBefore = screen.getByTestId('selectable-player-cell').style.width
++
++    rerender(<SelectablePlayerBadge name="Alex" avatarUrl="" micNumber={2} size={190} onClick={() => {}} onBindMic={() => {}} />)
++
++    expect(screen.getByTestId('mic-badge-row').style.minHeight).toBe(rowBefore)
++    expect(screen.getByTestId('selectable-player-cell').style.width).toBe(cellBefore)
++    expect(cellBefore).toBe('190px')
++  })
++
++  it('grows its row with the badge, never below the label it replaced', () => {
++    expect(micRowHeightFor(96)).toBeGreaterThanOrEqual(34)
++    expect(micRowHeightFor(380)).toBeGreaterThan(micRowHeightFor(190))
++  })
++})
+diff -ruN a/src/session/__tests__/SessionAssignMicLinking.test.tsx b/src/session/__tests__/SessionAssignMicLinking.test.tsx
+--- a/src/session/__tests__/SessionAssignMicLinking.test.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/session/__tests__/SessionAssignMicLinking.test.tsx	2026-12-03 05:49:35.757687305 +0000
+@@ -0,0 +1,245 @@
++import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
++import { describe, it, expect, beforeEach, vi } from 'vitest'
++import { SessionAssign } from '../SessionAssign'
++import { usePlayersStore } from '../../players/store'
++import { useSessionStore } from '../sessionStore'
++import { useSceneStore } from '../../scenes/sceneStore'
++import * as playersApi from '../../players/api'
++import * as micApi from '../../multiplayer/api'
++import { useMicSlotStore } from '../../multiplayer/store'
++import { toMicSlotArray, type MicSlot } from '../../multiplayer/types'
++import { usePitchStore } from '../../audio/pitchStore'
++import { listenForSteadyTone, type InputCandidate, type ListenOptions, type ListenResult } from '../../multiplayer/micBinding'
++
++vi.mock('../../audience/audienceBroadcast', async (importOriginal) => ({
++  ...(await importOriginal<typeof import('../../audience/audienceBroadcast')>()),
++  setAudienceAssignSelection: vi.fn(),
++}))
++vi.mock('../../players/api')
++vi.mock('../../multiplayer/api')
++vi.mock('../../multiplayer/micBinding', async (importOriginal) => ({
++  ...(await importOriginal<typeof import('../../multiplayer/micBinding')>()),
++  listenForSteadyTone: vi.fn(),
++}))
++
++const listen = vi.mocked(listenForSteadyTone)
++
++const MIC_ONE: MicSlot = { slotNumber: 1, deviceId: 'dev-1', channelIndex: 0 }
++const MIC_TWO: MicSlot = { slotNumber: 2, deviceId: 'dev-2', channelIndex: 0 }
++const input = (deviceId: string, deviceName: string): InputCandidate => ({ key: deviceId, deviceId, channelIndex: 0, deviceName, channelCount: 1 })
++
++/** The rig as Settings would have left it: two mics, Mic 1 on dev-1 and Mic 2 on dev-2. */
++function seedRig() {
++  const stored = [MIC_ONE, MIC_TWO]
++  vi.mocked(micApi.listMicSlots).mockResolvedValue(stored)
++  useMicSlotStore.setState({ slots: toMicSlotArray(stored), bindings: stored, pinnedSlots: [] })
++}
++
++async function pick(...names: string[]) {
++  for (const name of names) {
++    const badge = screen.getAllByTestId('selectable-player-badge').find((candidate) => candidate.textContent?.includes(name))
++    fireEvent.click(badge!)
++  }
++}
++
++const playerButton = (number: number) => screen.getByRole('button', { name: new RegExp(`link a microphone to player ${number}`, 'i') })
++
++describe('SessionAssign: linking a microphone by sound', () => {
++  beforeEach(() => {
++    listen.mockReset()
++    vi.mocked(playersApi.list).mockResolvedValue([])
++    vi.mocked(micApi.saveMicSlot).mockResolvedValue(undefined)
++    vi.mocked(micApi.clearMicSlot).mockResolvedValue(undefined)
++    useSceneStore.setState({ current: 'session-assign', history: [] })
++    usePlayersStore.setState({
++      players: [
++        { id: 'p1', name: 'Alex', color: 'coral', avatarUrl: '' },
++        { id: 'p2', name: 'Sam', color: 'gold', avatarUrl: '' },
++      ],
++    })
++    useSessionStore.setState({ phase: 'assign', selectedSong: null, assignedPlayerIds: [], lastResult: null, songsPlayedThisSession: 0 })
++    usePitchStore.setState({
++      devices: [
++        { id: 'dev-1', name: 'Mic One', channelCount: 1, sampleRate: 48000 },
++        { id: 'dev-2', name: 'Mic Two', channelCount: 1, sampleRate: 48000 },
++      ],
++      refreshDevices: vi.fn(async () => {}),
++    })
++    seedRig()
++  })
++
++  it('labels each picked player "Player N" with a microphone, as a button', async () => {
++    render(<SessionAssign />)
++    await pick('Alex', 'Sam')
++
++    expect(playerButton(1)).toHaveTextContent(/^Player 1\s*\u{1F3A4}$/u)
++    expect(playerButton(2)).toHaveTextContent(/^Player 2\s*\u{1F3A4}$/u)
++  })
++
++  it('has no such button for a player who has not been picked', () => {
++    render(<SessionAssign />)
++
++    expect(screen.queryByRole('button', { name: /link a microphone/i })).not.toBeInTheDocument()
++  })
++
++  it('links the microphone that was sung into to that player, the way Settings stores it', async () => {
++    listen.mockResolvedValue({ status: 'found', input: input('dev-2', 'Mic Two') })
++    render(<SessionAssign />)
++    await pick('Alex')
++
++    fireEvent.click(playerButton(1))
++
++    await waitFor(() => expect(useMicSlotStore.getState().slots[0]).toEqual({ slotNumber: 1, deviceId: 'dev-2', channelIndex: 0 }))
++    expect(micApi.saveMicSlot).toHaveBeenCalledWith({ slotNumber: 1, deviceId: 'dev-2', channelIndex: 0 })
++  })
++
++  it('says in the middle of the screen which microphone went to which player', async () => {
++    listen.mockResolvedValue({ status: 'found', input: input('dev-2', 'Mic Two') })
++    render(<SessionAssign />)
++    await pick('Alex')
++
++    fireEvent.click(playerButton(1))
++
++    expect(await screen.findByTestId('mic-bind-notice')).toHaveTextContent('Player 1 now uses Mic Two')
++  })
++
++  it('listens while it waits, and shows it on the button', async () => {
++    listen.mockImplementation(
++      (options: ListenOptions) =>
++        new Promise<ListenResult>((resolve) => {
++          options.onListening?.(Date.now(), 10_000)
++          options.signal?.addEventListener('abort', () => resolve({ status: 'aborted' }))
++        }),
++    )
++    render(<SessionAssign />)
++    await pick('Alex')
++
++    fireEvent.click(playerButton(1))
++
++    const button = await screen.findByTestId('mic-number-badge')
++    await waitFor(() => expect(button).toHaveAttribute('data-listening', 'true'))
++    await waitFor(() => expect(button).toHaveTextContent(/^Sing\u2026 \d+$/))
++  })
++
++  describe('taking a microphone that another picked player was using', () => {
++    async function takeTheOthersMic() {
++      listen.mockResolvedValueOnce({ status: 'found', input: input('dev-2', 'Mic Two') })
++      render(<SessionAssign />)
++      await pick('Alex', 'Sam')
++      fireEvent.click(playerButton(1))
++      await screen.findByTestId('mic-bind-notice')
++    }
++
++    it('clears the other player\'s microphone: they have none until they link one', async () => {
++      await takeTheOthersMic()
++
++      expect(useMicSlotStore.getState().slots[1]).toEqual({ slotNumber: 2, deviceId: null, channelIndex: 0 })
++      expect(micApi.clearMicSlot).toHaveBeenCalledWith(2)
++    })
++
++    it('tells who lost theirs', async () => {
++      await takeTheOthersMic()
++
++      expect(screen.getByTestId('mic-bind-notice')).toHaveTextContent('Link a new microphone for Player 2.')
++    })
++
++    it('keeps everyone\'s number where it was while they sort it out', async () => {
++      await takeTheOthersMic()
++
++      // Without the pin, Player 2 would have been renumbered and handed Player 1's microphone.
++      expect(playerButton(1)).toBeInTheDocument()
++      expect(playerButton(2)).toBeInTheDocument()
++      expect(screen.getAllByTestId('selectable-player-badge').map((badge) => badge.getAttribute('data-mic-number'))).toEqual(['1', '2'])
++    })
++
++    it('draws the player without a microphone hollow, and the other filled', async () => {
++      await takeTheOthersMic()
++
++      expect(playerButton(2)).toHaveAttribute('data-bound', 'false')
++      expect(playerButton(1)).toHaveAttribute('data-bound', 'true')
++    })
++
++    it('will not start the song until they have linked one, and says why', async () => {
++      await takeTheOthersMic()
++
++      expect(screen.getByTestId('session-assign-start')).toBeDisabled()
++      expect(screen.getByTestId('session-assign-unlinked')).toHaveTextContent('Link a microphone first: Player 2')
++    })
++
++    it('can start once the other player has linked a microphone of their own', async () => {
++      await takeTheOthersMic()
++      listen.mockResolvedValueOnce({ status: 'found', input: input('dev-1', 'Mic One') })
++
++      fireEvent.click(playerButton(2))
++
++      await waitFor(() => expect(screen.getByTestId('session-assign-start')).toBeEnabled())
++      expect(screen.queryByTestId('session-assign-unlinked')).not.toBeInTheDocument()
++      // The two have swapped microphones.
++      expect(useMicSlotStore.getState().slots.slice(0, 2).map((slot) => slot.deviceId)).toEqual(['dev-2', 'dev-1'])
++    })
++
++    it('stops pinning the number once that player is un-picked', async () => {
++      await takeTheOthersMic()
++      expect(useMicSlotStore.getState().pinnedSlots).toEqual([2])
++
++      const samBadge = screen.getAllByTestId('selectable-player-badge').find((badge) => badge.textContent?.includes('Sam'))!
++      fireEvent.click(samBadge)
++
++      await waitFor(() => expect(useMicSlotStore.getState().pinnedSlots).toEqual([]))
++      expect(screen.getByTestId('session-assign-start')).toBeEnabled()
++    })
++  })
++
++  it('does not hold up the start for a microphone nobody is holding', async () => {
++    listen.mockResolvedValueOnce({ status: 'found', input: input('dev-2', 'Mic Two') })
++    render(<SessionAssign />)
++    await pick('Alex')
++
++    fireEvent.click(playerButton(1))
++    await screen.findByTestId('mic-bind-notice')
++
++    // Mic 2 lost its input, but Sam was never picked.
++    expect(screen.getByTestId('session-assign-start')).toBeEnabled()
++    expect(screen.queryByTestId('session-assign-unlinked')).not.toBeInTheDocument()
++  })
++
++  it('says so when no steady note is heard, and changes nothing', async () => {
++    listen.mockResolvedValue({ status: 'timeout' })
++    render(<SessionAssign />)
++    await pick('Alex')
++
++    fireEvent.click(playerButton(1))
++
++    expect(await screen.findByTestId('mic-bind-notice')).toHaveTextContent('No steady note heard')
++    expect(useMicSlotStore.getState().slots[0]).toEqual(MIC_ONE)
++    expect(micApi.saveMicSlot).not.toHaveBeenCalled()
++  })
++
++  it('stops listening when the player it was listening for is un-picked', async () => {
++    let signal: AbortSignal | undefined
++    listen.mockImplementation(
++      (options: ListenOptions) =>
++        new Promise<ListenResult>((resolve) => {
++          signal = options.signal
++          options.signal?.addEventListener('abort', () => resolve({ status: 'aborted' }))
++        }),
++    )
++    render(<SessionAssign />)
++    await pick('Alex')
++    fireEvent.click(playerButton(1))
++    await waitFor(() => expect(signal).toBeDefined())
++
++    const alexBadge = screen.getAllByTestId('selectable-player-badge').find((badge) => badge.textContent?.includes('Alex'))!
++    fireEvent.click(alexBadge)
++
++    await waitFor(() => expect(signal?.aborted).toBe(true))
++  })
++
++  it('keeps the first-letter-only avatar a thing of the past: two letters on the badge', async () => {
++    render(<SessionAssign />)
++
++    const cells = screen.getAllByTestId('session-assign-cell')
++    expect(within(cells[0]).getByText('AL')).toBeInTheDocument()
++    expect(within(cells[1]).getByText('SA')).toBeInTheDocument()
++  })
++})
+diff -ruN a/src/session/__tests__/useMicBinding.test.tsx b/src/session/__tests__/useMicBinding.test.tsx
+--- a/src/session/__tests__/useMicBinding.test.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/session/__tests__/useMicBinding.test.tsx	2026-12-03 05:49:35.757617572 +0000
+@@ -0,0 +1,272 @@
++import { act, renderHook } from '@testing-library/react'
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { NOTICE_MS, micDisplayName, useMicBinding } from '../useMicBinding'
++import { usePitchStore } from '../../audio/pitchStore'
++import { useMicSlotStore } from '../../multiplayer/store'
++import { listenForSteadyTone, releaseListenedInput, type InputCandidate, type ListenOptions, type ListenResult } from '../../multiplayer/micBinding'
++
++vi.mock('../../multiplayer/micBinding', async (importOriginal) => {
++  const actual = await importOriginal<typeof import('../../multiplayer/micBinding')>()
++  return { ...actual, listenForSteadyTone: vi.fn(), releaseListenedInput: vi.fn(async () => {}) }
++})
++
++const USB: InputCandidate = { key: 'usb', deviceId: 'usb', channelIndex: 0, deviceName: 'Blue Yeti', channelCount: 1 }
++const IFACE_2: InputCandidate = { key: 'iface#1', deviceId: 'iface', channelIndex: 1, deviceName: 'Interface', channelCount: 4 }
++
++/** A promise the test settles by hand, so a listen can be left running. */
++function deferred<T>() {
++  let resolve!: (value: T) => void
++  const promise = new Promise<T>((r) => {
++    resolve = r
++  })
++  return { promise, resolve }
++}
++
++/** A listen that runs until it is aborted, as the real one does. */
++const untilAborted = (options: ListenOptions) =>
++  new Promise<ListenResult>((resolve) => {
++    options.signal?.addEventListener('abort', () => resolve({ status: 'aborted' }))
++  })
++
++async function flush() {
++  await act(async () => {
++    await vi.advanceTimersByTimeAsync(0)
++  })
++}
++
++const listen = vi.mocked(listenForSteadyTone)
++const bind = vi.fn()
++
++beforeEach(() => {
++  vi.useFakeTimers()
++  listen.mockReset()
++  bind.mockReset()
++  bind.mockResolvedValue({ clearedSlots: [] })
++  vi.mocked(releaseListenedInput).mockClear()
++  usePitchStore.setState({
++    devices: [
++      { id: 'usb', name: 'Blue Yeti', channelCount: 1, sampleRate: 48000 },
++      { id: 'iface', name: 'Interface', channelCount: 4, sampleRate: 48000 },
++    ],
++    refreshDevices: vi.fn(async () => {}),
++  })
++  useMicSlotStore.setState({ bindSlotToInput: bind })
++})
++
++afterEach(() => {
++  vi.useRealTimers()
++})
++
++describe('micDisplayName', () => {
++  it('is just the device for a single-input device', () => {
++    expect(micDisplayName(USB)).toBe('Blue Yeti')
++  })
++
++  it('names the channel too when the device has several to tell apart', () => {
++    expect(micDisplayName(IFACE_2)).toBe('Interface \u00b7 In 2')
++  })
++})
++
++describe('useMicBinding', () => {
++  it('listens to every input once a singer\'s button is pressed', async () => {
++    listen.mockReturnValue(new Promise(() => {}))
++    const { result } = renderHook(() => useMicBinding([1, 2]))
++
++    act(() => result.current.toggle(2))
++    await flush()
++
++    expect(result.current.listeningFor).toBe(2)
++    const options = listen.mock.calls[0][0] as ListenOptions
++    expect(options.candidates.map((candidate) => candidate.key)).toEqual(['usb', 'iface', 'iface#1', 'iface#2', 'iface#3'])
++    expect(options.signal?.aborted).toBe(false)
++  })
++
++  it('counts down the seconds left once the inputs are open', async () => {
++    listen.mockImplementation(async (options: ListenOptions) => {
++      options.onListening?.(Date.now(), 10_000)
++      return new Promise<ListenResult>(() => {})
++    })
++    const { result } = renderHook(() => useMicBinding([1]))
++
++    act(() => result.current.toggle(1))
++    await flush()
++    expect(result.current.secondsLeft).toBe(10)
++
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(3000)
++    })
++    expect(result.current.secondsLeft).toBe(7)
++  })
++
++  it('has no countdown until the inputs are open', async () => {
++    listen.mockReturnValue(new Promise(() => {}))
++    const { result } = renderHook(() => useMicBinding([1]))
++
++    act(() => result.current.toggle(1))
++    await flush()
++
++    expect(result.current.secondsLeft).toBeNull()
++  })
++
++  describe('when a note is heard', () => {
++    it('links the mic to that input, through the store Settings uses, and says so', async () => {
++      listen.mockResolvedValue({ status: 'found', input: IFACE_2 })
++      const { result } = renderHook(() => useMicBinding([1, 2]))
++
++      act(() => result.current.toggle(2))
++      await flush()
++
++      expect(bind).toHaveBeenCalledWith(2, 'iface', 1, [1, 2])
++      expect(result.current.listeningFor).toBeNull()
++      expect(result.current.notice).toMatchObject({ kind: 'linked', playerNumber: 2, micName: 'Interface \u00b7 In 2', lostPlayers: [] })
++    })
++
++    it('names the singers who lost their microphone to it -- only the ones actually picked', async () => {
++      listen.mockResolvedValue({ status: 'found', input: USB })
++      // Mic 1 and Mic 5 were on that input; only Mic 1 is held by a picked singer.
++      bind.mockResolvedValue({ clearedSlots: [1, 5] })
++      const { result } = renderHook(() => useMicBinding([1, 2]))
++
++      act(() => result.current.toggle(2))
++      await flush()
++
++      expect(result.current.notice).toMatchObject({ kind: 'linked', lostPlayers: [1] })
++    })
++
++    it('never counts the singer being linked as having lost anything', async () => {
++      listen.mockResolvedValue({ status: 'found', input: USB })
++      bind.mockResolvedValue({ clearedSlots: [2] })
++      const { result } = renderHook(() => useMicBinding([1, 2]))
++
++      act(() => result.current.toggle(2))
++      await flush()
++
++      expect(result.current.notice).toMatchObject({ lostPlayers: [] })
++    })
++
++    it('says it could not link it if saving failed, and closes the capture it opened', async () => {
++      vi.spyOn(console, 'error').mockImplementation(() => {})
++      listen.mockResolvedValue({ status: 'found', input: USB })
++      bind.mockRejectedValue(new Error('disk full'))
++      const { result } = renderHook(() => useMicBinding([1]))
++
++      act(() => result.current.toggle(1))
++      await flush()
++
++      expect(result.current.notice).toMatchObject({ kind: 'none', playerNumber: 1 })
++      expect(releaseListenedInput).toHaveBeenCalledWith(USB, expect.any(Array))
++      expect(result.current.listeningFor).toBeNull()
++    })
++  })
++
++  describe('when no note is heard', () => {
++    it('says so after the time is up', async () => {
++      listen.mockResolvedValue({ status: 'timeout' })
++      const { result } = renderHook(() => useMicBinding([1]))
++
++      act(() => result.current.toggle(1))
++      await flush()
++
++      expect(bind).not.toHaveBeenCalled()
++      expect(result.current.listeningFor).toBeNull()
++      expect(result.current.notice).toMatchObject({ kind: 'none', playerNumber: 1 })
++    })
++
++    it('says so at once when there is no input to listen to', async () => {
++      usePitchStore.setState({ devices: [] })
++      const { result } = renderHook(() => useMicBinding([1]))
++
++      act(() => result.current.toggle(1))
++      await flush()
++
++      expect(listen).not.toHaveBeenCalled()
++      expect(result.current.notice).toMatchObject({ kind: 'none' })
++    })
++  })
++
++  describe('pressing a button again', () => {
++    it('cancels the listen, and says nothing', async () => {
++      listen.mockImplementation(untilAborted)
++      const { result } = renderHook(() => useMicBinding([1]))
++      act(() => result.current.toggle(1))
++      await flush()
++      const signal = (listen.mock.calls[0][0] as ListenOptions).signal
++
++      act(() => result.current.toggle(1))
++
++      expect(signal?.aborted).toBe(true)
++      expect(result.current.listeningFor).toBeNull()
++      expect(result.current.notice).toBeNull()
++    })
++
++    it('switches to another singer\'s mic if that one is pressed instead', async () => {
++      listen.mockImplementation(untilAborted)
++      const { result } = renderHook(() => useMicBinding([1, 2]))
++      act(() => result.current.toggle(1))
++      await flush()
++      const first = (listen.mock.calls[0][0] as ListenOptions).signal
++
++      act(() => result.current.toggle(2))
++      await flush()
++
++      expect(first?.aborted).toBe(true)
++      expect(result.current.listeningFor).toBe(2)
++      expect(listen).toHaveBeenCalledTimes(2)
++    })
++
++    it('does not let the listen it replaced report back', async () => {
++      const first = deferred<ListenResult>()
++      listen.mockReturnValueOnce(first.promise).mockImplementation(untilAborted)
++      const { result } = renderHook(() => useMicBinding([1, 2]))
++      act(() => result.current.toggle(1))
++      await flush()
++      act(() => result.current.toggle(2))
++      await flush()
++
++      // The first one finishes late, with a result nobody wants any more.
++      first.resolve({ status: 'found', input: USB })
++      await flush()
++
++      expect(bind).not.toHaveBeenCalled()
++      expect(result.current.listeningFor).toBe(2)
++    })
++  })
++
++  it('stops listening when the screen goes away', async () => {
++    listen.mockReturnValue(new Promise(() => {}))
++    const { result, unmount } = renderHook(() => useMicBinding([1]))
++    act(() => result.current.toggle(1))
++    await flush()
++    const signal = (listen.mock.calls[0][0] as ListenOptions).signal
++
++    unmount()
++
++    expect(signal?.aborted).toBe(true)
++  })
++
++  it('lets the message go away by itself', async () => {
++    listen.mockResolvedValue({ status: 'timeout' })
++    const { result } = renderHook(() => useMicBinding([1]))
++    act(() => result.current.toggle(1))
++    await flush()
++    expect(result.current.notice).not.toBeNull()
++
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(NOTICE_MS + 50)
++    })
++
++    expect(result.current.notice).toBeNull()
++  })
++
++  it('clears an old message when a new listen starts', async () => {
++    listen.mockResolvedValueOnce({ status: 'timeout' }).mockImplementation(untilAborted)
++    const { result } = renderHook(() => useMicBinding([1]))
++    act(() => result.current.toggle(1))
++    await flush()
++    expect(result.current.notice).not.toBeNull()
++
++    act(() => result.current.toggle(1))
++
++    expect(result.current.notice).toBeNull()
++  })
++})
+diff -ruN a/src/session/useMicBinding.ts b/src/session/useMicBinding.ts
+--- a/src/session/useMicBinding.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/session/useMicBinding.ts	2026-12-03 05:49:35.757708871 +0000
+@@ -0,0 +1,198 @@
++import { useCallback, useEffect, useRef, useState } from 'react'
++import { usePitchStore } from '../audio/pitchStore'
++import { logCrash } from '../diagnostics/log'
++import { channelLabel } from '../multiplayer/channelLabels'
++import { candidateInputs, listenForSteadyTone, releaseListenedInput, type InputCandidate } from '../multiplayer/micBinding'
++import { captureKeyOfSlot } from '../multiplayer/captureKey'
++import { useMicSlotStore } from '../multiplayer/store'
++
++/** How long the "linked" / "not heard" message stays in the middle of the screen. */
++export const NOTICE_MS = 3500
++
++/** What just happened, for the message in the middle of the screen. */
++export type BindNotice =
++  | {
++      id: number
++      kind: 'linked'
++      /** The mic number the singer holds: "Player N". */
++      playerNumber: number
++      /** The microphone that was found: its device, and which channel of it if there are several. */
++      micName: string
++      /** Other singers' mic numbers that were on that input and have lost it. */
++      lostPlayers: number[]
++    }
++  | { id: number; kind: 'none'; playerNumber: number }
++
++/** `Omit` that keeps each member of a union whole, so `micName` survives on the "linked" one. */
++type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
++
++export interface MicBinding {
++  /** The mic number being linked right now, or null. */
++  listeningFor: number | null
++  /** Seconds left to sing, or null while the inputs are still being opened. */
++  secondsLeft: number | null
++  notice: BindNotice | null
++  /** Start linking `micNumber`; pressing the same one again cancels it, another one switches to it. */
++  toggle: (micNumber: number) => void
++  cancel: () => void
++}
++
++/** "Blue Yeti", or "Interface \u00b7 In 2" when the device has several channels to tell apart. */
++export function micDisplayName(input: Pick<InputCandidate, 'deviceName' | 'channelCount' | 'channelIndex'>): string {
++  return input.channelCount > 1
++    ? `${input.deviceName} \u00b7 ${channelLabel(input.channelCount, input.channelIndex)}`
++    : input.deviceName
++}
++
++/**
++ * Linking a microphone to a picked singer by sound.
++ *
++ * Press a singer's "Player N" button and sing: the app listens to every input
++ * for up to ten seconds, and the first one to hold a steady note for three
++ * seconds becomes that mic's input -- written through the same store Settings
++ * edits, so the configuration is exactly what Settings would show. If another
++ * mic was on that input it is cleared (see `bindSlotToInput`).
++ *
++ * One listen at a time: starting another cancels the one running. `heldSlots`
++ * are the mic numbers the picked singers hold, so a mic taken away from one of
++ * them keeps its number while they link a new one.
++ */
++export function useMicBinding(heldSlots: readonly number[]): MicBinding {
++  const [listeningFor, setListeningFor] = useState<number | null>(null)
++  const [deadline, setDeadline] = useState<number | null>(null)
++  const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
++  const [notice, setNotice] = useState<BindNotice | null>(null)
++
++  const controllerRef = useRef<AbortController | null>(null)
++  const listeningForRef = useRef<number | null>(null)
++  /** The listen in flight, so a new one waits for its captures to be put back before opening its own. */
++  const runRef = useRef<Promise<void>>(Promise.resolve())
++  const noticeIdRef = useRef(0)
++  const heldRef = useRef(heldSlots)
++  useEffect(() => {
++    heldRef.current = heldSlots
++  })
++
++  const idle = useCallback(() => {
++    controllerRef.current = null
++    listeningForRef.current = null
++    setListeningFor(null)
++    setDeadline(null)
++    setSecondsLeft(null)
++  }, [])
++
++  const cancel = useCallback(() => {
++    controllerRef.current?.abort()
++    idle()
++  }, [idle])
++
++  const start = useCallback(
++    (micNumber: number) => {
++      const previous = runRef.current
++      controllerRef.current?.abort()
++      const controller = new AbortController()
++      controllerRef.current = controller
++      listeningForRef.current = micNumber
++      setListeningFor(micNumber)
++      setDeadline(null)
++      setSecondsLeft(null)
++      setNotice(null)
++
++      const current = () => controllerRef.current === controller
++      const finish = (next: DistributiveOmit<BindNotice, 'id'>) => {
++        if (!current()) return
++        idle()
++        setNotice({ ...next, id: (noticeIdRef.current += 1) } as BindNotice)
++      }
++
++      runRef.current = (async () => {
++        // The listen this replaces puts its captures back first; otherwise it
++        // would close the ones this one has just opened.
++        await previous
++        if (!current()) return
++        try {
++          try {
++            await usePitchStore.getState().refreshDevices()
++          } catch {
++            // A device list that cannot be refreshed is still a device list.
++          }
++          if (!current()) return
++
++          const candidates = candidateInputs(usePitchStore.getState().devices)
++          if (candidates.length === 0) return finish({ kind: 'none', playerNumber: micNumber })
++
++          const result = await listenForSteadyTone({
++            candidates,
++            signal: controller.signal,
++            onListening: (startedAt, timeoutMs) => {
++              if (current()) setDeadline(startedAt + timeoutMs)
++            },
++          })
++          if (!current() || result.status === 'aborted') return
++          if (result.status === 'timeout') return finish({ kind: 'none', playerNumber: micNumber })
++
++          const { input } = result
++          try {
++            const { clearedSlots } = await useMicSlotStore
++              .getState()
++              .bindSlotToInput(micNumber, input.deviceId, input.channelIndex, heldRef.current)
++            finish({
++              kind: 'linked',
++              playerNumber: micNumber,
++              micName: micDisplayName(input),
++              // Only the ones someone is holding: an empty mic losing its input is not news.
++              lostPlayers: clearedSlots.filter((slot) => slot !== micNumber && heldRef.current.includes(slot)),
++            })
++          } catch (error) {
++            logCrash('assign:bind-mic', error, { micNumber, input: input.key })
++            const usedKeys = useMicSlotStore
++              .getState()
++              .slots.map((slot) => captureKeyOfSlot(slot))
++              .filter((key): key is string => key !== null)
++            await releaseListenedInput(input, usedKeys)
++            finish({ kind: 'none', playerNumber: micNumber })
++          }
++        } catch (error) {
++          logCrash('assign:listen-for-mic', error, { micNumber })
++          finish({ kind: 'none', playerNumber: micNumber })
++        }
++      })()
++    },
++    [idle],
++  )
++
++  const toggle = useCallback(
++    (micNumber: number) => {
++      if (listeningForRef.current === micNumber) cancel()
++      else start(micNumber)
++    },
++    [cancel, start],
++  )
++
++  // The countdown the button shows: whole seconds, set only when they change.
++  useEffect(() => {
++    if (deadline === null) return
++    const tick = () => {
++      const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
++      setSecondsLeft((previous) => (previous === left ? previous : left))
++    }
++    tick()
++    const interval = setInterval(tick, 250)
++    return () => clearInterval(interval)
++  }, [deadline])
++
++  // The message goes away by itself.
++  useEffect(() => {
++    if (notice === null) return
++    const id = notice.id
++    const timer = setTimeout(() => setNotice((shown) => (shown?.id === id ? null : shown)), NOTICE_MS)
++    return () => clearTimeout(timer)
++  }, [notice])
++
++  // Leaving the screen ends the listen and puts the inputs back.
++  useEffect(() => {
++    return () => controllerRef.current?.abort()
++  }, [])
++
++  return { listeningFor, secondsLeft, notice, toggle, cancel }
++}

@@ -17,9 +17,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ranking used to take.
 - A "Group by artist" checkbox on the song selection page: songs are clustered under a heading
   per artist. The choice is remembered.
+- On the player selection screen, the label above a picked player now reads "Player 1" (and so
+  on) followed by a microphone, and is a button. Press it and sing one steady note into the
+  microphone you want to use: the app listens to all inputs for up to 10 seconds, and the first
+  one to hold a note for 3 seconds is linked to that player, saved the same way as in Settings.
+  A short message in the middle of the screen says which microphone went to which player. If
+  another player was using that microphone, they lose it and have to link a new one; Start
+  waits until they have.
+- A setting (Settings > Audio & Mics > Microphone selection) for how long that note has to be
+  held: between 1 and 5 seconds, 3 by default.
+
+### Fixed
+
+- A stray "return (" showed above the player names on the player selection screen.
 
 ### Changed
 
+- Player avatars without a photo show the first two letters of a one-word name (for example
+  "AL" and "SA" instead of "A" and "S"), so players are easier to tell apart.
 - During a song the "N mics live" label at the bottom is gone, and the lyrics sit lower, just
   above the live ranking (or at the bottom of the screen when the ranking is on the right).
   The lanes get the space that frees up.

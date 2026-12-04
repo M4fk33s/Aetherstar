@@ -11,6 +11,7 @@ import { SettingsLibraryPanel } from './SettingsLibraryPanel'
 import { SettingsDisplayPanel } from './SettingsDisplayPanel'
 import { SettingsWindowPanel } from './SettingsWindowPanel'
 import { SettingsFxPanel } from './SettingsFxPanel'
+import { SettingsMicLinkPanel } from './SettingsMicLinkPanel'
 import { SettingsRankingPanel } from './SettingsRankingPanel'
 import { SettingsLanguagePanel } from './SettingsLanguagePanel'
 import { useAppPreferencesStore } from './appPreferencesStore'
@@ -87,6 +88,8 @@ export function Settings() {
                     inputs, and it is the setting most likely to be reached for
                     while someone is standing in front of them testing one. */}
                 <SettingsMicMonitorPanel />
+                {/* How long a note is held to link a microphone on the player selection screen. */}
+                <SettingsMicLinkPanel />
                 <SettingsMicToolsPanel />
               </SettingsGroup>
             )}

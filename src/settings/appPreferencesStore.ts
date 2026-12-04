@@ -21,6 +21,24 @@ export const MENU_MUSIC_MODES: readonly MenuMusicMode[] = ['library', 'builtin',
 
 export const RANKING_PLACEMENTS: readonly RankingPlacement[] = ['topRight', 'bottom']
 
+/** The shortest and longest note a singer can be asked to hold to link a microphone, and the slider's step. */
+export const MIC_LINK_HOLD_MIN_SECONDS = 1
+export const MIC_LINK_HOLD_MAX_SECONDS = 5
+export const MIC_LINK_HOLD_STEP_SECONDS = 0.5
+export const MIC_LINK_HOLD_DEFAULT_SECONDS = 3
+
+/**
+ * A usable hold time for whatever was stored or asked for: finite, within the
+ * range, and on the slider's step. Anything else is the default, so a damaged
+ * file can never make a note take zero seconds (every mic would "win" at once)
+ * or a minute (nobody could link anything).
+ */
+export function sanitizeMicLinkHoldSeconds(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return MIC_LINK_HOLD_DEFAULT_SECONDS
+  const clamped = Math.min(MIC_LINK_HOLD_MAX_SECONDS, Math.max(MIC_LINK_HOLD_MIN_SECONDS, value))
+  return Math.round(clamped / MIC_LINK_HOLD_STEP_SECONDS) * MIC_LINK_HOLD_STEP_SECONDS
+}
+
 const DEFAULT_PREFERENCES: AppPreferences = {
   perfOverlayVisible: false,
   settingsTabId: null,
@@ -29,6 +47,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   menuMusicMode: 'library',
   rankingPlacement: 'topRight',
   groupSongsByArtist: false,
+  micLinkHoldSeconds: MIC_LINK_HOLD_DEFAULT_SECONDS,
 }
 
 /** Same shape as src/i18n's language codes; anything else stored is treated as "Automatic". */
@@ -59,6 +78,8 @@ interface AppPreferencesState extends AppPreferences {
   setRankingPlacement: (placement: RankingPlacement) => void
   /** The song-selection "Group by artist" box. */
   setGroupSongsByArtist: (grouped: boolean) => void
+  /** How long a note has to be held to link a microphone, in seconds. Clamped to the allowed range. */
+  setMicLinkHoldSeconds: (seconds: number) => void
 }
 
 function clampUnit(value: unknown, fallback: number): number {
@@ -92,6 +113,7 @@ function readPersisted(): AppPreferences {
       rankingPlacement: sanitizeRankingPlacement(parsed.rankingPlacement),
       groupSongsByArtist:
         typeof parsed.groupSongsByArtist === 'boolean' ? parsed.groupSongsByArtist : DEFAULT_PREFERENCES.groupSongsByArtist,
+      micLinkHoldSeconds: sanitizeMicLinkHoldSeconds(parsed.micLinkHoldSeconds),
     }
   } catch {
     return { ...DEFAULT_PREFERENCES, mixer: { ...DEFAULT_MIXER_VOLUMES } }
@@ -109,7 +131,8 @@ function writePersisted(preferences: AppPreferences): void {
 export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => {
   /** Persist and publish one changed preference, leaving the rest exactly as they are. */
   function update(patch: Partial<AppPreferences>): void {
-    const { perfOverlayVisible, settingsTabId, mixer, language, menuMusicMode, rankingPlacement, groupSongsByArtist } = get()
+    const { perfOverlayVisible, settingsTabId, mixer, language, menuMusicMode, rankingPlacement, groupSongsByArtist, micLinkHoldSeconds } =
+      get()
     const next: AppPreferences = {
       perfOverlayVisible,
       settingsTabId,
@@ -118,6 +141,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       menuMusicMode,
       rankingPlacement,
       groupSongsByArtist,
+      micLinkHoldSeconds,
       ...patch,
     }
     writePersisted(next)
@@ -151,6 +175,12 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
     setGroupSongsByArtist: (grouped) => {
       if (typeof grouped !== 'boolean' || get().groupSongsByArtist === grouped) return
       update({ groupSongsByArtist: grouped })
+    },
+    setMicLinkHoldSeconds: (seconds) => {
+      const next = sanitizeMicLinkHoldSeconds(seconds)
+      // Not finite: the sanitiser says "default", but a bad call should change nothing rather than reset the setting.
+      if (typeof seconds !== 'number' || !Number.isFinite(seconds) || get().micLinkHoldSeconds === next) return
+      update({ micLinkHoldSeconds: next })
     },
   }
 })
