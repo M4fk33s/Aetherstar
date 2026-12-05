@@ -36,7 +36,8 @@ describe('useAppPreferencesStore', () => {
       menuMusicMode: 'library',
       rankingPlacement: 'topRight',
       groupSongsByArtist: false,
-      micLinkHoldSeconds: 3,
+      micLinkHoldSeconds: 1.5,
+      micLinkConfidence: 0.6,
     })
   })
 
@@ -119,29 +120,29 @@ describe('useAppPreferencesStore', () => {
   })
 
   describe('mic link hold time', () => {
-    it('defaults to three seconds', async () => {
+    it('defaults to a second and a half', async () => {
       const { useAppPreferencesStore } = await import('../appPreferencesStore')
-      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(3)
+      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(1.5)
     })
 
     it('persists a change and reads it back on reload', async () => {
       const first = await import('../appPreferencesStore')
-      first.useAppPreferencesStore.getState().setMicLinkHoldSeconds(4.5)
-      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).micLinkHoldSeconds).toBe(4.5)
+      first.useAppPreferencesStore.getState().setMicLinkHoldSeconds(2.5)
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).micLinkHoldSeconds).toBe(2.5)
 
       vi.resetModules()
       const second = await import('../appPreferencesStore')
-      expect(second.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(4.5)
+      expect(second.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(2.5)
     })
 
-    it('stays between one and five seconds, however far it is pushed', async () => {
+    it('stays between half a second and three, however far it is pushed', async () => {
       const { useAppPreferencesStore } = await import('../appPreferencesStore')
 
       useAppPreferencesStore.getState().setMicLinkHoldSeconds(0)
-      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(1)
+      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(0.5)
 
       useAppPreferencesStore.getState().setMicLinkHoldSeconds(60)
-      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(5)
+      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(3)
     })
 
     it('snaps to the slider\'s half-second steps', async () => {
@@ -153,23 +154,83 @@ describe('useAppPreferencesStore', () => {
 
     it('ignores a value that is not a number, rather than resetting the setting', async () => {
       const { useAppPreferencesStore } = await import('../appPreferencesStore')
-      useAppPreferencesStore.getState().setMicLinkHoldSeconds(4)
+      useAppPreferencesStore.getState().setMicLinkHoldSeconds(2)
 
       useAppPreferencesStore.getState().setMicLinkHoldSeconds(Number.NaN)
-      useAppPreferencesStore.getState().setMicLinkHoldSeconds('2' as never)
+      useAppPreferencesStore.getState().setMicLinkHoldSeconds('2.5' as never)
 
-      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(4)
+      expect(useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(2)
     })
 
     it('falls back to the default for a damaged stored value, and clamps one that is out of range', async () => {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ micLinkHoldSeconds: 'long' }))
       const first = await import('../appPreferencesStore')
-      expect(first.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(3)
+      expect(first.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(1.5)
 
       vi.resetModules()
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ micLinkHoldSeconds: 0.1 }))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ micLinkHoldSeconds: 5 }))
       const second = await import('../appPreferencesStore')
-      expect(second.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(1)
+      // A value saved while the range still went up to five.
+      expect(second.useAppPreferencesStore.getState().micLinkHoldSeconds).toBe(3)
+    })
+  })
+
+  describe('mic link confidence', () => {
+    it('defaults to 0.6, what the detection has always required', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      expect(useAppPreferencesStore.getState().micLinkConfidence).toBe(0.6)
+    })
+
+    it('persists a change and reads it back on reload', async () => {
+      const first = await import('../appPreferencesStore')
+      first.useAppPreferencesStore.getState().setMicLinkConfidence(0.85)
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).micLinkConfidence).toBe(0.85)
+
+      vi.resetModules()
+      const second = await import('../appPreferencesStore')
+      expect(second.useAppPreferencesStore.getState().micLinkConfidence).toBe(0.85)
+    })
+
+    it('stays between 0.5 and 1, however far it is pushed', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+
+      useAppPreferencesStore.getState().setMicLinkConfidence(0.1)
+      expect(useAppPreferencesStore.getState().micLinkConfidence).toBe(0.5)
+
+      useAppPreferencesStore.getState().setMicLinkConfidence(7)
+      expect(useAppPreferencesStore.getState().micLinkConfidence).toBe(1)
+    })
+
+    it('snaps to the slider\'s steps of 0.05 without float noise', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+
+      useAppPreferencesStore.getState().setMicLinkConfidence(0.83)
+      expect(useAppPreferencesStore.getState().micLinkConfidence).toBe(0.85)
+    })
+
+    it('ignores a value that is not a number, rather than resetting the setting', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      useAppPreferencesStore.getState().setMicLinkConfidence(0.8)
+
+      useAppPreferencesStore.getState().setMicLinkConfidence(Number.NaN)
+      useAppPreferencesStore.getState().setMicLinkConfidence('0.9' as never)
+
+      expect(useAppPreferencesStore.getState().micLinkConfidence).toBe(0.8)
+    })
+
+    it('falls back to the default for a damaged stored value', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ micLinkConfidence: 'high' }))
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      expect(useAppPreferencesStore.getState().micLinkConfidence).toBe(0.6)
+    })
+
+    it('is kept when another preference is saved', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      useAppPreferencesStore.getState().setMicLinkConfidence(0.75)
+
+      useAppPreferencesStore.getState().setRankingPlacement('bottom')
+
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).micLinkConfidence).toBe(0.75)
     })
   })
 

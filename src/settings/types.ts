@@ -71,7 +71,12 @@ export interface AppPreferences {
    * Settings > Audio & Mics > Microphone selection: how long, in seconds, a
    * steady note has to be held when a singer links a microphone by sound on
    * the Player Selection screen. Between MIC_LINK_HOLD_MIN_SECONDS and
-   * MIC_LINK_HOLD_MAX_SECONDS.
+   * MIC_LINK_HOLD_MAX_SECONDS (see multiplayer/micLinkDefaults.ts).
    */
   micLinkHoldSeconds: number
+  /**
+   * Settings > Audio & Mics > Microphone selection: how sure the pitch detector
+   * has to be of a frame (0.5 to 1) for it to count towards that note.
+   */
+  micLinkConfidence: number
 }

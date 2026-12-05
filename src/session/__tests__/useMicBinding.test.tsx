@@ -52,7 +52,7 @@ beforeEach(() => {
     refreshDevices: vi.fn(async () => {}),
   })
   useMicSlotStore.setState({ bindSlotToInput: bind })
-  useAppPreferencesStore.setState({ micLinkHoldSeconds: 3 })
+  useAppPreferencesStore.setState({ micLinkHoldSeconds: 1.5, micLinkConfidence: 0.6 })
 })
 
 afterEach(() => {
@@ -83,43 +83,45 @@ describe('useMicBinding', () => {
     expect(options.signal?.aborted).toBe(false)
   })
 
-  describe('how long the note has to be held (Settings)', () => {
-    it('asks for three seconds by default', async () => {
+  describe('what the note has to be (Settings)', () => {
+    const toneOfFirstListen = () => (listen.mock.calls[0][0] as ListenOptions).tone
+
+    it('asks for the defaults: a second and a half, and a detection 0.6 sure', async () => {
       listen.mockReturnValue(new Promise(() => {}))
       const { result } = renderHook(() => useMicBinding([1]))
 
       act(() => result.current.toggle(1))
       await flush()
 
-      expect((listen.mock.calls[0][0] as ListenOptions).tone).toEqual({ holdMs: 3000 })
+      expect(toneOfFirstListen()).toEqual({ holdMs: 1500, minConfidence: 0.6 })
     })
 
     it('asks for whatever Settings says', async () => {
-      useAppPreferencesStore.setState({ micLinkHoldSeconds: 5 })
+      useAppPreferencesStore.setState({ micLinkHoldSeconds: 3, micLinkConfidence: 0.9 })
       listen.mockReturnValue(new Promise(() => {}))
       const { result } = renderHook(() => useMicBinding([1]))
 
       act(() => result.current.toggle(1))
       await flush()
 
-      expect((listen.mock.calls[0][0] as ListenOptions).tone).toEqual({ holdMs: 5000 })
+      expect(toneOfFirstListen()).toEqual({ holdMs: 3000, minConfidence: 0.9 })
     })
 
-    it('reads it afresh every time a listen starts', async () => {
+    it('reads both afresh every time a listen starts', async () => {
       listen.mockImplementation(untilAborted)
       const { result } = renderHook(() => useMicBinding([1]))
       act(() => result.current.toggle(1))
       await flush()
 
-      useAppPreferencesStore.setState({ micLinkHoldSeconds: 1.5 })
+      useAppPreferencesStore.setState({ micLinkHoldSeconds: 0.5, micLinkConfidence: 0.75 })
       act(() => result.current.cancel())
       act(() => result.current.toggle(1))
       await flush()
 
-      expect((listen.mock.calls[1][0] as ListenOptions).tone).toEqual({ holdMs: 1500 })
+      expect((listen.mock.calls[1][0] as ListenOptions).tone).toEqual({ holdMs: 500, minConfidence: 0.75 })
     })
 
-    it('puts it in the "not heard" message, so the singer knows how long to try', async () => {
+    it('puts the hold time in the \"not heard\" message, so the singer knows how long to try', async () => {
       useAppPreferencesStore.setState({ micLinkHoldSeconds: 2.5 })
       listen.mockResolvedValue({ status: 'timeout' })
       const { result } = renderHook(() => useMicBinding([1]))

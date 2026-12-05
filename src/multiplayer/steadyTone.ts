@@ -1,12 +1,16 @@
 /**
  * Finding the microphone someone is singing into: which input holds one steady
- * note for long enough that it can only be a person on purpose.
+ * note for long enough that it can only be a person on purpose. (How long, and
+ * how sure the detector has to be of each frame, are settings; the defaults
+ * here are the app's, from micLinkDefaults.ts.)
  *
  * Pure, with no audio, no timers and no store -- it is fed pitch samples and
  * asked who has won, so every rule that decides *which* mic is picked is
  * asserted directly. The listening itself (starting the captures, polling,
  * the timeout) is micBinding.ts.
  */
+
+import { MIC_LINK_CONFIDENCE_DEFAULT, MIC_LINK_HOLD_DEFAULT_SECONDS } from './micLinkDefaults'
 
 export interface SteadyToneConfig {
   /** How long one note has to hold, ms. */
@@ -23,7 +27,11 @@ export interface SteadyToneConfig {
    * different note does not, and starts a new run.
    */
   toleranceSemitones: number
-  /** Frames the pitch detector is less sure of than this are not counted. */
+  /**
+   * Frames the pitch detector is less sure of than this are not counted. A
+   * setting (Settings > Audio & Mics > Microphone selection): lower forgives a
+   * breathy or quiet voice, higher insists on a cleaner note.
+   */
   minConfidence: number
   /**
    * Frames quieter than this (RMS amplitude, 0..1) are not counted: room tone
@@ -39,10 +47,10 @@ export interface SteadyToneConfig {
 }
 
 export const DEFAULT_STEADY_TONE: SteadyToneConfig = {
-  holdMs: 3000,
+  holdMs: MIC_LINK_HOLD_DEFAULT_SECONDS * 1000,
   maxGapMs: 350,
   toleranceSemitones: 0.8,
-  minConfidence: 0.6,
+  minConfidence: MIC_LINK_CONFIDENCE_DEFAULT,
   minRms: 0.01,
   contenderShare: 0.6,
 }

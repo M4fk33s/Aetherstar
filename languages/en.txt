@@ -93,6 +93,10 @@ settings.micLink.hold.label = Note length
 settings.micLink.hold.description = How long a steady note has to be held to link a microphone on the player selection screen.
 # {seconds} is the note length, e.g. 3 or 2.5.
 settings.micLink.hold.value = {seconds} s
+settings.micLink.confidence.label = Detection confidence
+settings.micLink.confidence.description = How sure the pitch detection has to be of a sound for it to count towards the note. Lower forgives a quiet or breathy voice; higher wants a cleaner note, and above about 0.85 starts to reject normal singing.
+# {value} is the confidence, e.g. 0.60.
+settings.micLink.confidence.value = {value}
 
 # --- Settings > Song Folders -------------------------------------------------
 settings.library.title = Song folders

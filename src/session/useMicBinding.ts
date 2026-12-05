@@ -106,8 +106,8 @@ export function useMicBinding(heldSlots: readonly number[]): MicBinding {
       setNotice(null)
 
       const current = () => controllerRef.current === controller
-      // Read as the listen starts: changing the setting never disturbs one that is already running.
-      const holdSeconds = useAppPreferencesStore.getState().micLinkHoldSeconds
+      // Read as the listen starts: changing a setting never disturbs one that is already running.
+      const { micLinkHoldSeconds: holdSeconds, micLinkConfidence: minConfidence } = useAppPreferencesStore.getState()
       const finish = (next: DistributiveOmit<BindNotice, 'id'>) => {
         if (!current()) return
         idle()
@@ -133,7 +133,7 @@ export function useMicBinding(heldSlots: readonly number[]): MicBinding {
           const result = await listenForSteadyTone({
             candidates,
             signal: controller.signal,
-            tone: { holdMs: holdSeconds * 1000 },
+            tone: { holdMs: holdSeconds * 1000, minConfidence },
             onListening: (startedAt, timeoutMs) => {
               if (current()) setDeadline(startedAt + timeoutMs)
             },

@@ -24,8 +24,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A short message in the middle of the screen says which microphone went to which player. If
   another player was using that microphone, they lose it and have to link a new one; Start
   waits until they have.
-- A setting (Settings > Audio & Mics > Microphone selection) for how long that note has to be
-  held: between 1 and 5 seconds, 3 by default.
+- Settings > Audio & Mics > Microphone selection has two sliders for that: how long the note has
+  to be held (0.5 to 3 seconds, 1.5 by default) and how sure the pitch detection has to be of a
+  sound for it to count (0.5 to 1, 0.6 by default).
 
 ### Fixed
 

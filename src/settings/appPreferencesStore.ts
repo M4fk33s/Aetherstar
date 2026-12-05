@@ -1,4 +1,10 @@
 import { create } from 'zustand'
+import {
+  MIC_LINK_CONFIDENCE_DEFAULT,
+  MIC_LINK_HOLD_DEFAULT_SECONDS,
+  sanitizeMicLinkConfidence,
+  sanitizeMicLinkHoldSeconds,
+} from '../multiplayer/micLinkDefaults'
 import type { AppPreferences, MenuMusicMode, MixerChannel, MixerVolumes, RankingPlacement } from './types'
 
 // Same shape as src/fx/quality/fxSettingsStore.ts: localStorage, no IPC, for
@@ -21,23 +27,20 @@ export const MENU_MUSIC_MODES: readonly MenuMusicMode[] = ['library', 'builtin',
 
 export const RANKING_PLACEMENTS: readonly RankingPlacement[] = ['topRight', 'bottom']
 
-/** The shortest and longest note a singer can be asked to hold to link a microphone, and the slider's step. */
-export const MIC_LINK_HOLD_MIN_SECONDS = 1
-export const MIC_LINK_HOLD_MAX_SECONDS = 5
-export const MIC_LINK_HOLD_STEP_SECONDS = 0.5
-export const MIC_LINK_HOLD_DEFAULT_SECONDS = 3
-
-/**
- * A usable hold time for whatever was stored or asked for: finite, within the
- * range, and on the slider's step. Anything else is the default, so a damaged
- * file can never make a note take zero seconds (every mic would "win" at once)
- * or a minute (nobody could link anything).
- */
-export function sanitizeMicLinkHoldSeconds(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return MIC_LINK_HOLD_DEFAULT_SECONDS
-  const clamped = Math.min(MIC_LINK_HOLD_MAX_SECONDS, Math.max(MIC_LINK_HOLD_MIN_SECONDS, value))
-  return Math.round(clamped / MIC_LINK_HOLD_STEP_SECONDS) * MIC_LINK_HOLD_STEP_SECONDS
-}
+// The linking ranges live in micLinkDefaults.ts (shared with the tone detector);
+// re-exported so Settings keeps importing them from here, with the other preferences.
+export {
+  MIC_LINK_CONFIDENCE_DEFAULT,
+  MIC_LINK_CONFIDENCE_MAX,
+  MIC_LINK_CONFIDENCE_MIN,
+  MIC_LINK_CONFIDENCE_STEP,
+  MIC_LINK_HOLD_DEFAULT_SECONDS,
+  MIC_LINK_HOLD_MAX_SECONDS,
+  MIC_LINK_HOLD_MIN_SECONDS,
+  MIC_LINK_HOLD_STEP_SECONDS,
+  sanitizeMicLinkConfidence,
+  sanitizeMicLinkHoldSeconds,
+} from '../multiplayer/micLinkDefaults'
 
 const DEFAULT_PREFERENCES: AppPreferences = {
   perfOverlayVisible: false,
@@ -48,6 +51,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   rankingPlacement: 'topRight',
   groupSongsByArtist: false,
   micLinkHoldSeconds: MIC_LINK_HOLD_DEFAULT_SECONDS,
+  micLinkConfidence: MIC_LINK_CONFIDENCE_DEFAULT,
 }
 
 /** Same shape as src/i18n's language codes; anything else stored is treated as "Automatic". */
@@ -80,6 +84,8 @@ interface AppPreferencesState extends AppPreferences {
   setGroupSongsByArtist: (grouped: boolean) => void
   /** How long a note has to be held to link a microphone, in seconds. Clamped to the allowed range. */
   setMicLinkHoldSeconds: (seconds: number) => void
+  /** How sure the pitch detector must be of a frame for it to count towards a linking note. Clamped to the allowed range. */
+  setMicLinkConfidence: (confidence: number) => void
 }
 
 function clampUnit(value: unknown, fallback: number): number {
@@ -114,6 +120,7 @@ function readPersisted(): AppPreferences {
       groupSongsByArtist:
         typeof parsed.groupSongsByArtist === 'boolean' ? parsed.groupSongsByArtist : DEFAULT_PREFERENCES.groupSongsByArtist,
       micLinkHoldSeconds: sanitizeMicLinkHoldSeconds(parsed.micLinkHoldSeconds),
+      micLinkConfidence: sanitizeMicLinkConfidence(parsed.micLinkConfidence),
     }
   } catch {
     return { ...DEFAULT_PREFERENCES, mixer: { ...DEFAULT_MIXER_VOLUMES } }
@@ -131,8 +138,17 @@ function writePersisted(preferences: AppPreferences): void {
 export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => {
   /** Persist and publish one changed preference, leaving the rest exactly as they are. */
   function update(patch: Partial<AppPreferences>): void {
-    const { perfOverlayVisible, settingsTabId, mixer, language, menuMusicMode, rankingPlacement, groupSongsByArtist, micLinkHoldSeconds } =
-      get()
+    const {
+      perfOverlayVisible,
+      settingsTabId,
+      mixer,
+      language,
+      menuMusicMode,
+      rankingPlacement,
+      groupSongsByArtist,
+      micLinkHoldSeconds,
+      micLinkConfidence,
+    } = get()
     const next: AppPreferences = {
       perfOverlayVisible,
       settingsTabId,
@@ -142,6 +158,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       rankingPlacement,
       groupSongsByArtist,
       micLinkHoldSeconds,
+      micLinkConfidence,
       ...patch,
     }
     writePersisted(next)
@@ -181,6 +198,12 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       // Not finite: the sanitiser says "default", but a bad call should change nothing rather than reset the setting.
       if (typeof seconds !== 'number' || !Number.isFinite(seconds) || get().micLinkHoldSeconds === next) return
       update({ micLinkHoldSeconds: next })
+    },
+    setMicLinkConfidence: (confidence) => {
+      const next = sanitizeMicLinkConfidence(confidence)
+      // As for the hold time: a bad call changes nothing, rather than resetting the setting.
+      if (typeof confidence !== 'number' || !Number.isFinite(confidence) || get().micLinkConfidence === next) return
+      update({ micLinkConfidence: next })
     },
   }
 })

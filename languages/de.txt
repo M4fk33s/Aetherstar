@@ -65,6 +65,9 @@ settings.micLink.title = Mikrofonauswahl
 settings.micLink.hold.label = Tonlänge
 settings.micLink.hold.description = Wie lange ein gleichmäßiger Ton gehalten werden muss, um auf dem Spielerauswahl-Bildschirm ein Mikro zu verknüpfen.
 settings.micLink.hold.value = {seconds} s
+settings.micLink.confidence.label = Erkennungssicherheit
+settings.micLink.confidence.description = Wie sicher die Tonerkennung bei einem Klang sein muss, damit er für den Ton zählt. Niedriger verzeiht eine leise oder hauchige Stimme; höher verlangt einen saubereren Ton und lehnt ab etwa 0,85 schon normalen Gesang ab.
+settings.micLink.confidence.value = {value}
 
 # --- Einstellungen > Song-Ordner ---------------------------------------------
 settings.library.title = Song-Ordner

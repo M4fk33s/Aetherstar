@@ -9,6 +9,9 @@ import {
   type ListenEnv,
 } from '../micBinding'
 
+/** These cases are about a three-second note; the app's default is shorter (see the last case of the listen tests). */
+const THREE_SECONDS = { holdMs: 3000 }
+
 const MIC_A: InputCandidate = { key: 'dev-a', deviceId: 'dev-a', channelIndex: 0, deviceName: 'Mic A', channelCount: 1 }
 const MIC_B: InputCandidate = { key: 'dev-b', deviceId: 'dev-b', channelIndex: 0, deviceName: 'Mic B', channelCount: 1 }
 const MIC_C: InputCandidate = { key: 'dev-c', deviceId: 'dev-c', channelIndex: 0, deviceName: 'Mic C', channelCount: 1 }
@@ -102,7 +105,7 @@ describe('listenForSteadyTone', () => {
 
   it('finds the input that holds a note for three seconds', async () => {
     const world = fakeEnv()
-    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A, MIC_B] }, world.env)
     await flush()
 
     await world.advance(3200, () => world.sing('dev-b'))
@@ -113,7 +116,7 @@ describe('listenForSteadyTone', () => {
   it('does not call a note found before it has held for three seconds', async () => {
     const world = fakeEnv()
     let settled = false
-    void listenForSteadyTone({ candidates: [MIC_A] }, world.env).then(() => {
+    void listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A] }, world.env).then(() => {
       settled = true
     })
     await flush()
@@ -124,7 +127,7 @@ describe('listenForSteadyTone', () => {
 
   it('opens the inputs that are not open yet, and leaves the ones that already are', async () => {
     const world = fakeEnv(['dev-a'])
-    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A, MIC_B] }, world.env)
     await flush()
     expect(world.started).toEqual(['dev-b'])
 
@@ -136,7 +139,7 @@ describe('listenForSteadyTone', () => {
 
   it('closes what it opened when it is done -- except the winner, which the mic slot is about to adopt', async () => {
     const world = fakeEnv()
-    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B, MIC_C] }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A, MIC_B, MIC_C] }, world.env)
     await flush()
 
     await world.advance(3200, () => world.sing('dev-b'))
@@ -148,7 +151,7 @@ describe('listenForSteadyTone', () => {
 
   it('picks the louder input when one voice reaches several', async () => {
     const world = fakeEnv()
-    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A, MIC_B] }, world.env)
     await flush()
 
     await world.advance(3200, () => {
@@ -161,7 +164,7 @@ describe('listenForSteadyTone', () => {
 
   it('gives up after ten seconds of nothing, and closes everything it opened', async () => {
     const world = fakeEnv()
-    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A, MIC_B] }, world.env)
     await flush()
 
     await world.advance(BIND_TIMEOUT_MS + 100)
@@ -172,7 +175,7 @@ describe('listenForSteadyTone', () => {
 
   it('gives up after ten seconds of notes that never hold', async () => {
     const world = fakeEnv()
-    const result = listenForSteadyTone({ candidates: [MIC_A] }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A] }, world.env)
     await flush()
 
     // A sound that comes and goes every half second never adds up to three.
@@ -188,7 +191,7 @@ describe('listenForSteadyTone', () => {
 
   it('hears a frame once: a stalled input that keeps returning the same frame is not a held note', async () => {
     const world = fakeEnv()
-    const result = listenForSteadyTone({ candidates: [MIC_A] }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A] }, world.env)
     await flush()
 
     world.sing('dev-a') // one frame, and then the stream never updates
@@ -200,7 +203,7 @@ describe('listenForSteadyTone', () => {
   it('stops at once when aborted, and closes everything it opened', async () => {
     const world = fakeEnv()
     const controller = new AbortController()
-    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B], signal: controller.signal }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A, MIC_B], signal: controller.signal }, world.env)
     await flush()
     await world.advance(1000, () => world.sing('dev-a'))
 
@@ -215,14 +218,14 @@ describe('listenForSteadyTone', () => {
     const controller = new AbortController()
     controller.abort()
 
-    expect(await listenForSteadyTone({ candidates: [MIC_A], signal: controller.signal }, world.env)).toEqual({ status: 'aborted' })
+    expect(await listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A], signal: controller.signal }, world.env)).toEqual({ status: 'aborted' })
     expect(world.started).toEqual([])
   })
 
   it('carries on without an input that would not open', async () => {
     const world = fakeEnv()
     world.failToStart.add('dev-a')
-    const result = listenForSteadyTone({ candidates: [MIC_A, MIC_B] }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A, MIC_B] }, world.env)
     await flush()
 
     await world.advance(3200, () => world.sing('dev-b'))
@@ -233,7 +236,7 @@ describe('listenForSteadyTone', () => {
   it('says when the clock starts, once the inputs are open', async () => {
     const world = fakeEnv()
     const onListening = vi.fn()
-    const result = listenForSteadyTone({ candidates: [MIC_A], onListening, timeoutMs: 4000 }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A], onListening, timeoutMs: 4000 }, world.env)
     expect(onListening).not.toHaveBeenCalled()
     await flush()
 
@@ -244,9 +247,30 @@ describe('listenForSteadyTone', () => {
     await result
   })
 
+  it('uses the app\'s own default hold of a second and a half when none is given', async () => {
+    const world = fakeEnv()
+    const result = listenForSteadyTone({ candidates: [MIC_A] }, world.env)
+    await flush()
+
+    await world.advance(1700, () => world.sing('dev-a'))
+
+    expect(await result).toEqual({ status: 'found', input: MIC_A })
+  })
+
+  it('does not hear a frame the detector is less sure of than the configured confidence', async () => {
+    const world = fakeEnv()
+    const result = listenForSteadyTone({ candidates: [MIC_A], tone: { holdMs: 1000, minConfidence: 0.95 }, timeoutMs: 3000 }, world.env)
+    await flush()
+
+    // fakeEnv's frames carry a confidence of 0.9.
+    await world.advance(3100, () => world.sing('dev-a'))
+
+    expect(await result).toEqual({ status: 'timeout' })
+  })
+
   it('honours a shorter timeout', async () => {
     const world = fakeEnv()
-    const result = listenForSteadyTone({ candidates: [MIC_A], timeoutMs: 2000 }, world.env)
+    const result = listenForSteadyTone({ tone: THREE_SECONDS, candidates: [MIC_A], timeoutMs: 2000 }, world.env)
     await flush()
     await world.advance(2100)
     expect(await result).toEqual({ status: 'timeout' })
