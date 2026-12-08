@@ -1,0 +1,8 @@
+main: decodeBatch (objects) + clone          1ch     6.68 us/batch  ->   0.134 ms of CPU per second (0.013% of one core)
+main: decodeBatch (objects) + clone          4ch     6.66 us/batch  ->   0.532 ms of CPU per second (0.053% of one core)
+main: decodeBatch (objects) + clone          8ch     6.62 us/batch  ->   1.060 ms of CPU per second (0.106% of one core)
+alt:  typed arrays only + clone              1ch     4.88 us/batch  ->   0.098 ms of CPU per second (0.010% of one core)
+alt:  typed arrays only + clone              4ch     5.23 us/batch  ->   0.418 ms of CPU per second (0.042% of one core)
+alt:  typed arrays only + clone              8ch     5.00 us/batch  ->   0.799 ms of CPU per second (0.080% of one core)
+main-side only: decodeBatch                  8ch     0.06 us/batch  ->   0.009 ms of CPU per second (0.001% of one core)
+main-side only: serialize objects            8ch     2.86 us/batch  ->   0.457 ms of CPU per second (0.046% of one core)

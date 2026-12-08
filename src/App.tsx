@@ -5,6 +5,7 @@ import { SceneRouter } from './scenes/SceneRouter'
 import { BackAuthorityProvider, SceneHeader } from './scenes/SceneHeader'
 import { useScene } from './scenes/useScene'
 import { JUKEBOX_SCENE, isSessionScene, useSessionStore } from './session/sessionStore'
+import { PerfRecorderHost } from './perf/PerfRecorderHost'
 import { useCouchNavigation } from './input/useCouchNavigation'
 import { useWebAudioManager } from './audio/useWebAudioManager'
 import { useMicRecovery } from './audio/useMicRecovery'
@@ -382,6 +383,9 @@ export default function App() {
             <PerfOverlay />
           </Suspense>
         )}
+        {/* Not behind the dev flag: a recording is for a packaged build on the target
+            machine. Idle it is a single key listener and renders nothing. */}
+        <PerfRecorderHost />
         {/* The fallback navigation bar, for the Back-bearing scenes that have
             no header of their own -- Players, Results, the Stage, every /lab/*
             route. Scenes listed as self-headed in sceneChrome.ts render the

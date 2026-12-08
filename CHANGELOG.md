@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A performance recorder for measuring a packaged build on the machine it matters on. Press
+  Ctrl+Shift+F9 to start and stop; the report (frame-time percentiles and 1% lows, long tasks,
+  heap trend, dropped video frames) is copied to the clipboard. Start the app with `--perf-log`
+  (or `AETHERSTAR_PERF_LOG=1`) to also write CPU and memory per process, including the GPU
+  process, and the GPU status. See `docs/performance-measurement.md`.
 - The score cards during a song are now a live ranking: the highest score is on top, and when
   someone is overtaken they slide down while the singer who passed them grows slightly and
   slides up over them.
@@ -34,6 +39,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Pitch detection is about four times faster per frame in a benchmark of the algorithm (a C port
+  of the detector, since the Rust build was not available): the sums in the hot loops no longer
+  wait on each other. The result is the same to well under a thousandth of a cent.
 - Player avatars without a photo show the first two letters of a one-word name (for example
   "AL" and "SA" instead of "A" and "S"), so players are easier to tell apart.
 - During a song the "N mics live" label at the bottom is gone, and the lyrics sit lower, just

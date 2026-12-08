@@ -101,6 +101,8 @@ let multiplayerDb = null
 // native capture threads' actual cost.
 let latestCpuPercent = 0
 let stopCpuSampling = null
+// Set when the opt-in perf log is running (see diagnostics/perf-log.cjs).
+let stopPerfLog = null
 /** What registerAudioIpcHandlers returned -- its dispose() closes every capture on quit. */
 let audioIpc = null
 /** Stops the language-folder watcher (registerLanguageIpc). */
@@ -422,6 +424,18 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     applyContentSecurityPolicy()
 
+    // Opt-in measurement (AETHERSTAR_PERF_LOG=1 or --perf-log): CPU and memory of
+    // every process including the GPU one, and the GPU stack's real status. Only
+    // loaded when asked for; see electron/diagnostics/perf-log.cjs.
+    const perfLogDiagnostics = require('./diagnostics/perf-log.cjs')
+    if (perfLogDiagnostics.perfLogRequested()) {
+      stopPerfLog = perfLogDiagnostics.startPerfLog({
+        app,
+        screen,
+        dir: path.join(app.getPath('userData'), 'perf'),
+      }).stop
+    }
+
     // Before any window exists, so none is ever created with Electron's default
     // "File Edit View Window Help" menu bar (visible in windowed mode).
     installAppMenu({ Menu, platform: process.platform, isDev })
@@ -485,6 +499,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   isQuitting = true
   stopCpuSampling?.()
+  stopPerfLog?.()
 })
 
 // Last stop before the process exits (after every window has closed): shut

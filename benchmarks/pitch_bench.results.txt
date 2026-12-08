@@ -1,0 +1,12 @@
+sample rate 48000 Hz, decimation x3, window 1401 samples
+  equivalence: 138 comparisons, largest pitch difference between variants 0.00000 Hz (all < 0.5 cent)
+  as shipped (alloc + sequential sums)        33.87 us/frame   x1.00   -> 0.34% of one core per channel at 100 frames/s, 2.7% for 8 channels
+  scratch buffers only                        34.42 us/frame   x0.98   -> 0.34% of one core per channel at 100 frames/s, 2.8% for 8 channels
+  multi-accumulator sums only                  8.78 us/frame   x3.86   -> 0.09% of one core per channel at 100 frames/s, 0.7% for 8 channels
+  both                                         8.75 us/frame   x3.87   -> 0.09% of one core per channel at 100 frames/s, 0.7% for 8 channels
+sample rate 44100 Hz, decimation x3, window 1287 samples
+  equivalence: 138 comparisons, largest pitch difference between variants 0.00000 Hz (all < 0.5 cent)
+  as shipped (alloc + sequential sums)        29.50 us/frame   x1.00   -> 0.30% of one core per channel at 100 frames/s, 2.4% for 8 channels
+  scratch buffers only                        29.36 us/frame   x1.01   -> 0.29% of one core per channel at 100 frames/s, 2.3% for 8 channels
+  multi-accumulator sums only                  6.90 us/frame   x4.28   -> 0.07% of one core per channel at 100 frames/s, 0.6% for 8 channels
+  both                                         7.21 us/frame   x4.09   -> 0.07% of one core per channel at 100 frames/s, 0.6% for 8 channels

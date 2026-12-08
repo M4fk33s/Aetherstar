@@ -12,12 +12,28 @@
 //! keeps full-rate precision (well under a cent on clean tones) at a small
 //! fraction of the cost, which is what lets frames run at a 10 ms hop.
 //!
+//! What is left is dominated by f32 sums, and a plain `iter().sum::<f32>()` is
+//! a single dependency chain: Rust may not reassociate float additions, so the
+//! compiler can neither vectorise it nor overlap the adds, and each one waits
+//! for the previous. The reductions below (`dot`, `sum_of_squares`,
+//! `squared_difference`) keep `SUM_LANES` independent partial sums instead,
+//! which removes the chain. The sum is in a different order, so a result can
+//! differ from the sequential one in the last bits (about 1e-7 relative) --
+//! far below anything that moves a pitch by even a hundredth of a cent. A C
+//! port of this detector, built without fast-math, ran the same frame about
+//! 4x faster this way, and pre-allocated scratch buffers made no measurable
+//! difference, which is why none were added.
+//!
 //! The detector runs at the device's own sample rate: there is no resampling
 //! step in front of it any more, so there is no resampler to fail and no
 //! "analyse at the wrong rate" fallback to be sharp by.
 
 use std::collections::VecDeque;
 use std::f32::consts::PI;
+
+/// Independent partial sums kept by the float reductions (see the module docs).
+/// Eight fits two SSE registers, the baseline on every x86-64 target.
+const SUM_LANES: usize = 8;
 
 /// Lowest singable frequency this detector is tuned for (margin below the 80 Hz bottom of the supported range).
 const MIN_FREQ_HZ: f32 = 70.0;
@@ -274,7 +290,7 @@ fn decimate(samples: &[f32], filter: &[f32], factor: usize) -> Vec<f32> {
     (0..count)
         .map(|k| {
             let start = k * factor;
-            samples[start..start + taps].iter().zip(filter).map(|(s, h)| s * h).sum::<f32>()
+            dot(&samples[start..start + taps], filter)
         })
         .collect()
 }
@@ -292,21 +308,60 @@ fn rms(samples: &[f32]) -> f32 {
     if samples.is_empty() {
         return 0.0;
     }
-    let sum_sq: f32 = samples.iter().map(|s| s * s).sum();
-    (sum_sq / samples.len() as f32).sqrt()
+    (sum_of_squares(samples) / samples.len() as f32).sqrt()
+}
+
+/// sum(a[i] * b[i]) over the shorter of the two, in `SUM_LANES` independent
+/// partial sums (see the module docs).
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut lanes = [0.0f32; SUM_LANES];
+    let mut chunks_a = a.chunks_exact(SUM_LANES);
+    let mut chunks_b = b.chunks_exact(SUM_LANES);
+    for (chunk_a, chunk_b) in (&mut chunks_a).zip(&mut chunks_b) {
+        for ((lane, x), y) in lanes.iter_mut().zip(chunk_a).zip(chunk_b) {
+            *lane += x * y;
+        }
+    }
+    let tail: f32 = chunks_a.remainder().iter().zip(chunks_b.remainder()).map(|(x, y)| x * y).sum();
+    lanes.iter().sum::<f32>() + tail
+}
+
+/// sum(x[i]^2), in `SUM_LANES` independent partial sums.
+fn sum_of_squares(samples: &[f32]) -> f32 {
+    let mut lanes = [0.0f32; SUM_LANES];
+    let mut chunks = samples.chunks_exact(SUM_LANES);
+    for chunk in &mut chunks {
+        for (lane, x) in lanes.iter_mut().zip(chunk) {
+            *lane += x * x;
+        }
+    }
+    let tail: f32 = chunks.remainder().iter().map(|x| x * x).sum();
+    lanes.iter().sum::<f32>() + tail
 }
 
 /// sum_{j=0}^{window-1} (x[j] - x[j+lag])^2. Callers guarantee
-/// `lag + window <= samples.len()`.
+/// `lag + window <= samples.len()`. This is the detector's hot loop: the
+/// difference function calls it once per lag, every frame, for every channel.
 fn squared_difference(samples: &[f32], lag: usize, window: usize) -> f32 {
-    samples[..window]
+    let mut lanes = [0.0f32; SUM_LANES];
+    let mut chunks_a = samples[..window].chunks_exact(SUM_LANES);
+    let mut chunks_b = samples[lag..lag + window].chunks_exact(SUM_LANES);
+    for (chunk_a, chunk_b) in (&mut chunks_a).zip(&mut chunks_b) {
+        for ((lane, a), b) in lanes.iter_mut().zip(chunk_a).zip(chunk_b) {
+            let d = a - b;
+            *lane += d * d;
+        }
+    }
+    let tail: f32 = chunks_a
+        .remainder()
         .iter()
-        .zip(&samples[lag..lag + window])
+        .zip(chunks_b.remainder())
         .map(|(a, b)| {
             let d = a - b;
             d * d
         })
-        .sum()
+        .sum();
+    lanes.iter().sum::<f32>() + tail
 }
 
 /// YIN step 1: d(tau) = sum_{j=0}^{window-1} (x[j] - x[j+tau])^2
@@ -723,5 +778,73 @@ mod tests {
         let result = detector.analyze(&loud_but_short, 48_000);
         assert!(result.pitch.is_none(), "six samples cannot produce a pitch at 48kHz");
         assert!((result.rms - 1.0).abs() < 1e-6, "expected full-scale rms, got {}", result.rms);
+    }
+
+    /// The float reductions are the detector's hot loop. They keep several
+    /// partial sums rather than one, so they are summed in a different order
+    /// from the obvious sequential loop: they must agree with it to within
+    /// float rounding for every length, including the tail that does not fill
+    /// a whole set of lanes (and lengths shorter than one set).
+    fn assert_close(got: f32, want: f32, what: &str) {
+        assert!((got - want).abs() <= 1e-4 * (1.0 + want.abs()), "{what}: got {got}, want {want}");
+    }
+
+    #[test]
+    fn lane_reductions_match_the_sequential_sums_for_every_length() {
+        let a_all = synth_noise(7, 96);
+        let b_all = synth_noise(11, 96);
+        for len in 0..=96 {
+            let (a, b) = (&a_all[..len], &b_all[..len]);
+            let want_dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+            assert_close(dot(a, b), want_dot, &format!("dot, len {len}"));
+            let want_sq: f32 = a.iter().map(|x| x * x).sum();
+            assert_close(sum_of_squares(a), want_sq, &format!("sum_of_squares, len {len}"));
+        }
+    }
+
+    #[test]
+    fn squared_difference_matches_the_sequential_sum_for_any_lag_and_window() {
+        let samples = synth_noise(3, 120);
+        for window in 0..=48 {
+            for lag in 0..=24 {
+                let want: f32 = samples[..window]
+                    .iter()
+                    .zip(&samples[lag..lag + window])
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum();
+                assert_close(squared_difference(&samples, lag, window), want, &format!("window {window}, lag {lag}"));
+            }
+        }
+    }
+
+    #[test]
+    fn dot_uses_the_shorter_slice_like_zip_does() {
+        assert_close(dot(&[1.0, 2.0, 3.0], &[4.0, 5.0]), 14.0, "dot of unequal lengths");
+        assert_eq!(dot(&[], &[1.0, 2.0]), 0.0);
+    }
+
+    #[test]
+    fn rms_of_a_constant_signal_is_that_constant_at_any_length() {
+        for len in 1..=40 {
+            let samples = vec![0.5f32; len];
+            assert_close(rms(&samples), 0.5, &format!("rms, len {len}"));
+        }
+    }
+
+    /// Decimation feeds the whole coarse search, so it must come out the same
+    /// as the straightforward filter-and-keep-every-nth-sample it replaces.
+    #[test]
+    fn decimate_matches_the_sequential_filter() {
+        let factor = 3;
+        let filter = design_lowpass(factor);
+        let samples = synth_noise(5, 400);
+        let got = decimate(&samples, &filter, factor);
+        let taps = filter.len();
+        assert_eq!(got.len(), (samples.len() - taps) / factor + 1);
+        for (k, &value) in got.iter().enumerate() {
+            let start = k * factor;
+            let want: f32 = samples[start..start + taps].iter().zip(&filter).map(|(s, h)| s * h).sum();
+            assert_close(value, want, &format!("decimated sample {k}"));
+        }
     }
 }
