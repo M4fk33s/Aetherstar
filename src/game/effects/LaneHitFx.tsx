@@ -18,7 +18,7 @@ import {
 import { hitSfxGate } from './hitSfxGate'
 import { isGoldenNote } from './noteKindRegistry'
 import { GOLDEN_EMPHASIS } from './burst/burstCurves'
-import { registerBurstAnchor, spawnBurst, useBurstGpuReady, type BurstAnchor } from './burst/burstRenderer'
+import { parseCssColor, registerBurstAnchor, spawnBurst, useBurstGpuReady, type BurstAnchor } from './burst/burstRenderer'
 
 /** The word outlives its burst by this much, so the last thing to fade is the thing you read. */
 export const HIT_FX_LIFETIME_PADDING_MS = 140
@@ -32,6 +32,27 @@ export const HIT_FX_LIFETIME_PADDING_MS = 140
  * they see, and this is the one channel left once the burst is gone.
  */
 export const REDUCED_MOTION_DWELL_MS = 1400
+
+/**
+ * Warm-up of the pooled slots (see `LaneHitFx`'s warm-up effect).
+ *
+ * The first time each kind of thing is painted -- a glowing word, the radial
+ * bloom, the golden starburst -- the browser compiles the GPU programs and
+ * builds the layers for it, which is a long frame. These constants spread that
+ * over the lead-in instead of the first note: lane by lane, one slot at a time.
+ */
+const WARM_UP_FIRST_DELAY_MS = 500
+const WARM_UP_LANE_STAGGER_MS = 90
+const WARM_UP_PASS_MS = 160
+const WARM_UP_LANES = 8
+/** The outcomes painted once each: every tier, and the golden variant. */
+const WARM_UP_PASSES: ReadonlyArray<{ tier: HitTier; golden: boolean }> = [
+  { tier: 'epic', golden: false },
+  { tier: 'good', golden: false },
+  { tier: 'awful', golden: false },
+  { tier: 'epic', golden: true },
+]
+let warmUpLaneCounter = 0
 
 /** One shared geometry for every slot of every lane -- deterministic, so it is built exactly once per process. */
 const BURST_PARTICLES = createBurstParticles()
@@ -190,6 +211,63 @@ export function LaneHitFx({ playerId, color, laneHeightPx, resolveNoteY, resolve
     }
   }, [])
 
+  /**
+   * Paints each kind of burst once, invisibly, before the first real hit.
+   *
+   * A slot is shown at 1% opacity (`data-warm`) with the same word, glow, bloom
+   * and animation a real hit uses, so the browser does its first-time work --
+   * glyph and blur rasterisation, GPU programs, compositor layers -- during the
+   * lead-in. Lanes start 90 ms apart so eight of them do not make one big frame.
+   * It stops the moment a real hit has used the pool.
+   *
+   * It runs under reduced motion too, as the *static* word that player gets: they
+   * are the likeliest to be on slower hardware, and that word's glow is the
+   * one thing painted for them on a hit.
+   */
+  useEffect(() => {
+    const lane = warmUpLaneCounter % WARM_UP_LANES
+    warmUpLaneCounter += 1
+    const timers: ReturnType<typeof setTimeout>[] = []
+
+    WARM_UP_PASSES.forEach(({ tier, golden }, pass) => {
+      const startAt = WARM_UP_FIRST_DELAY_MS + lane * WARM_UP_LANE_STAGGER_MS + pass * WARM_UP_PASS_MS
+      timers.push(
+        setTimeout(() => {
+          if (cursorRef.current > 0) return
+          const handle = slotsRef.current[pass % BURST_POOL_SIZE]
+          if (!handle) return
+          const { color: sparkColor, laneHeightPx: laneHeight, reduceMotion: reduced } = latestRef.current
+          const slot = handle.root
+          const hitColor = golden ? GOLDEN_COLOR : TIER_COLOR[tier]
+          // The lane's own colour is parsed here, not on its first hit.
+          parseCssColor(sparkColor)
+          slot.dataset.warm = 'true'
+          slot.dataset.static = reduced ? 'true' : 'false'
+          slot.dataset.tier = tier
+          slot.dataset.golden = golden ? 'true' : 'false'
+          slot.style.setProperty('--ae-hit-color', hitColor)
+          slot.style.setProperty('--ae-hit-spark', golden ? GOLDEN_COLOR : sparkColor)
+          slot.style.setProperty('--ae-hit-rise', '-14px')
+          slot.style.setProperty('--ae-hit-duration', `${WARM_UP_PASS_MS}ms`)
+          slot.style.setProperty('--ae-hit-bloom', `${reduced ? 0 : burstBloomPx(laneHeight, tier, golden)}px`)
+          handle.word.textContent = hitLabelFor(tier, golden)
+          slot.dataset.firing = 'true'
+          timers.push(
+            setTimeout(() => {
+              // A real hit has taken the slot over (it deletes the marker): leave it be.
+              if (slot.dataset.warm !== 'true') return
+              delete slot.dataset.warm
+              slot.dataset.firing = 'false'
+              slot.dataset.golden = 'false'
+            }, WARM_UP_PASS_MS),
+          )
+        }, startAt),
+      )
+    })
+
+    return () => timers.forEach((timer) => clearTimeout(timer))
+  }, [])
+
   const fire = useCallback((event: HitEvent) => {
     const {
       color: sparkColor,
@@ -207,6 +285,8 @@ export function LaneHitFx({ playerId, color, laneHeightPx, resolveNoteY, resolve
     const handle = slotsRef.current[slotIndex]
     if (!handle) return
     const slot = handle.root
+    // A real hit takes the slot over from any warm-up still holding it.
+    if (slot.dataset.warm) delete slot.dataset.warm
 
     const noteY = resolveY(event.noteId) ?? laneHeight / 2
     const y = Math.min(Math.max(noteY, EDGE_MARGIN_PX), Math.max(EDGE_MARGIN_PX, laneHeight - EDGE_MARGIN_PX))

@@ -6,6 +6,7 @@ import { useScoreStore } from '../state/useScoreStore'
 import { GameplayHud } from './GameplayHud'
 import { rankByScore } from './rankOrder'
 import { rowLayout } from './rankStripLayout'
+import { startRankCardWarmUp } from './rankWarmUp'
 
 export interface ScoreEntry {
   playerId: string
@@ -173,11 +174,30 @@ function RankedSlot({ rank, step, offset, axis, width, reduceMotion, children }:
   const scale = useMotionValue(1)
   const lift = useMotionValue(0)
   const previous = useRef({ rank, step, offset })
+  /** True once the standings have actually moved this card, which ends any warm-up. */
+  const overtaken = useRef(false)
+  const reduceMotionRef = useRef(reduceMotion)
+  reduceMotionRef.current = reduceMotion
+
+  // Warm-up (see rankWarmUp.ts). Runs under reduced motion too: a card there
+  // snaps rather than glides, but is repainted at its new place all the same.
+  useEffect(
+    () =>
+      startRankCardWarmUp({
+        position,
+        scale,
+        home: () => previous.current.offset + previous.current.rank * previous.current.step,
+        isOvertaken: () => overtaken.current,
+        grows: () => !reduceMotionRef.current,
+      }),
+    [position, scale],
+  )
 
   useEffect(() => {
     const before = previous.current
     previous.current = { rank, step, offset }
     const target = offset + rank * step
+    if (before.rank !== rank) overtaken.current = true
 
     // Moved by the layout rather than by the standings (the cards were
     // re-measured), or the player asked for no motion: go straight there.

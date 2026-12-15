@@ -34,11 +34,45 @@ export interface VideoLike {
   getVideoPlaybackQuality?: () => VideoQualityLike
 }
 
+/** One script that ran inside a long animation frame (the `scripts` of a `long-animation-frame` entry). */
+export interface FrameScriptEntry {
+  duration: number
+  invokerType?: string
+  invoker?: string
+  sourceURL?: string
+  sourceFunctionName?: string
+  /** Time this script spent forcing a synchronous style/layout (reading a layout property after a write). */
+  forcedStyleAndLayoutDuration?: number
+}
+
 export interface DurationEntry {
   duration: number
   /** Only `long-animation-frame` entries have it: time the frame spent blocked on scripts and layout. */
   blockingDuration?: number
+  /** `long-animation-frame` detail, when the browser gives it (all relative to the page's time origin). */
+  startTime?: number
+  renderStart?: number
+  styleAndLayoutStart?: number
+  scripts?: FrameScriptEntry[]
 }
+
+/** Where one slow frame spent its time. Only the slowest few are kept. */
+export interface LongFrameDetail {
+  /** When the frame began, ms after the recording started. */
+  atMs: number
+  durationMs: number
+  /** From the frame's start until rendering began: timers, rAF callbacks, event handlers. */
+  beforeRenderMs: number
+  /** Rendering itself: from `renderStart` to the end of the frame, style and layout included. */
+  renderMs: number
+  /** The part of rendering after style and layout started: style recalc, layout, then paint is outside this. */
+  styleAndLayoutMs: number
+  /** The longest scripts in the frame. Names only: no paths, no URLs. */
+  scripts: Array<{ invoker: string; source: string; fn: string; ms: number; forcedLayoutMs: number }>
+}
+
+const LONG_FRAME_DETAILS_KEPT = 5
+const LONG_FRAME_SCRIPTS_KEPT = 3
 
 export interface DurationSummary {
   count: number
@@ -70,6 +104,11 @@ export interface PerfReport {
   longTasks: DurationSummary | null
   /** Frames the renderer took over 50 ms to produce, with the time they were blocked; null where unsupported. */
   longAnimationFrames: (DurationSummary & { blockingMs: number }) | null
+  /**
+   * The slowest of those frames, with where each spent its time (scripts, forced layout,
+   * style and layout, rendering). Present only when the browser reports that detail.
+   */
+  longFrameDetails?: LongFrameDetail[]
   heap: HeapSummary | null
   video: VideoSummary[]
   environment: Record<string, unknown>
@@ -141,6 +180,10 @@ function fileName(path: string | undefined): string {
   }
 }
 
+function round1(value: number): number {
+  return Math.round(value * 10) / 10
+}
+
 function summarizeDurations(): DurationSummary & { blockingMs: number } {
   return { count: 0, totalMs: 0, maxMs: 0, blockingMs: 0 }
 }
@@ -158,6 +201,7 @@ export class PerfRecorder {
   private heapTimer: unknown = null
   private longTasks: (DurationSummary & { blockingMs: number }) | null = null
   private animationFrames: (DurationSummary & { blockingMs: number }) | null = null
+  private longFrameDetails: LongFrameDetail[] = []
   private stopObservers: Array<() => void> = []
   private videoBaseline = new Map<VideoLike, VideoQualityLike>()
 
@@ -188,6 +232,34 @@ export class PerfRecorder {
     this.frameHandle = this.env.requestFrame(this.onFrame)
   }
 
+  /** Keeps the slowest few long frames, with where their time went. */
+  private keepLongFrameDetail(entry: DurationEntry): void {
+    if (typeof entry.startTime !== 'number') return
+    const end = entry.startTime + entry.duration
+    const renderStart = entry.renderStart && entry.renderStart > 0 ? entry.renderStart : null
+    const styleStart = entry.styleAndLayoutStart && entry.styleAndLayoutStart > 0 ? entry.styleAndLayoutStart : null
+    const scripts = [...(entry.scripts ?? [])]
+      .sort((a, b) => b.duration - a.duration)
+      .slice(0, LONG_FRAME_SCRIPTS_KEPT)
+      .map((script) => ({
+        invoker: script.invokerType ?? '',
+        source: fileName(script.sourceURL),
+        fn: script.sourceFunctionName ?? '',
+        ms: round1(script.duration),
+        forcedLayoutMs: round1(script.forcedStyleAndLayoutDuration ?? 0),
+      }))
+    this.longFrameDetails.push({
+      atMs: round1(entry.startTime - this.startedAtNow),
+      durationMs: round1(entry.duration),
+      beforeRenderMs: renderStart === null ? round1(entry.duration) : round1(renderStart - entry.startTime),
+      renderMs: renderStart === null ? 0 : round1(end - renderStart),
+      styleAndLayoutMs: styleStart === null ? 0 : round1(end - styleStart),
+      scripts,
+    })
+    this.longFrameDetails.sort((a, b) => b.durationMs - a.durationMs)
+    if (this.longFrameDetails.length > LONG_FRAME_DETAILS_KEPT) this.longFrameDetails.length = LONG_FRAME_DETAILS_KEPT
+  }
+
   private sampleHeap(): void {
     const usedMb = this.env.heapMb()
     if (usedMb === null || this.heapPoints.length >= MAX_HEAP_SAMPLES) return
@@ -204,6 +276,7 @@ export class PerfRecorder {
     this.heapPoints = []
     this.longTasks = null
     this.animationFrames = null
+    this.longFrameDetails = []
     this.startedAtNow = this.env.now()
     this.startedAtEpochMs = this.env.epochMs()
 
@@ -232,6 +305,7 @@ export class PerfRecorder {
         into.totalMs += entry.duration
         into.blockingMs += entry.blockingDuration ?? 0
         if (entry.duration > into.maxMs) into.maxMs = entry.duration
+        this.keepLongFrameDetail(entry)
       }
     })
     if (stopFrames) {
@@ -288,6 +362,7 @@ export class PerfRecorder {
       frames: summarizeFrameTimes(this.frames.subarray(0, this.count)),
       longTasks: longTasks ? { count: longTasks.count, totalMs: longTasks.totalMs, maxMs: longTasks.maxMs } : null,
       longAnimationFrames: animationFrames,
+      ...(this.longFrameDetails.length > 0 ? { longFrameDetails: this.longFrameDetails } : {}),
       heap: analyzeHeap(this.heapPoints),
       video,
       environment: this.env.environment(),

@@ -72,6 +72,71 @@ describe('LaneHitFx', () => {
     expect(firingSlots()).toHaveLength(0)
   })
 
+  describe('warm-up before the first hit', () => {
+    function warmSlots() {
+      return screen.getAllByTestId('hit-fx-slot').filter((slot) => slot.dataset.warm === 'true')
+    }
+
+    /** Which lane of the stack this is (and so when its warm-up is due) depends on how many mounted before it. */
+    function advanceUntilWarm() {
+      for (let elapsed = 0; elapsed < 3_000 && warmSlots().length === 0; elapsed += 20) {
+        act(() => {
+          vi.advanceTimersByTime(20)
+        })
+      }
+    }
+
+    it('paints the slots once during the lead-in and leaves the pool idle afterwards', () => {
+      renderLane()
+      expect(firingSlots()).toHaveLength(0)
+
+      // Mid-warm-up: a slot is showing, but marked as the invisible warm-up pass.
+      advanceUntilWarm()
+      expect(warmSlots().length).toBeGreaterThan(0)
+      expect(warmSlots().every((slot) => slot.dataset.firing === 'true')).toBe(true)
+
+      // Long after: every slot is back to rest, nothing is left marked or showing.
+      act(() => {
+        vi.advanceTimersByTime(5_000)
+      })
+      expect(warmSlots()).toHaveLength(0)
+      expect(firingSlots()).toHaveLength(0)
+      screen.getAllByTestId('hit-fx-slot').forEach((slot) => expect(slot).toHaveAttribute('data-golden', 'false'))
+    })
+
+    it('hands the slot to a real hit that lands mid-warm-up, and never cuts it short', () => {
+      renderLane()
+      advanceUntilWarm()
+      expect(warmSlots().length).toBeGreaterThan(0)
+
+      record(hit({ tier: 'good' }))
+      const word = firingSlots().find((slot) => slot.dataset.warm !== 'true')
+      expect(word).toBeDefined()
+      expect(word).toHaveAttribute('data-tier', 'good')
+
+      // The warm-up's own cleanup fires while the real burst is still playing.
+      act(() => {
+        vi.advanceTimersByTime(200)
+      })
+      expect(word).toHaveAttribute('data-firing', 'true')
+    })
+
+    it('warms up the static word for a player who asked for reduced motion', () => {
+      mocks.reducedMotion = true
+      renderLane()
+      advanceUntilWarm()
+      // The same invisible pass, but painted the way that player's hits are: static, no bloom.
+      expect(warmSlots().length).toBeGreaterThan(0)
+      expect(warmSlots().every((slot) => slot.dataset.static === 'true')).toBe(true)
+
+      act(() => {
+        vi.advanceTimersByTime(5_000)
+      })
+      expect(warmSlots()).toHaveLength(0)
+      expect(firingSlots()).toHaveLength(0)
+    })
+  })
+
   it('pops the tier word the player reads, not the engine name for it', () => {
     renderLane()
     record(hit({ tier: 'epic' }))

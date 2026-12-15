@@ -131,12 +131,19 @@ function createCaptureStream(): CaptureStream {
   }
 }
 
-/** Push `incoming` onto `target` in place, trimming the front past the cap (a memmove, no copy of the survivors). Returns how many were evicted. */
-function appendInPlace(target: PitchSample[], incoming: PitchSample[]): number {
-  for (let i = 0; i < incoming.length; i += 1) target.push(incoming[i])
-  if (target.length <= MAX_CAPTURE_SAMPLES) return 0
+/**
+ * Trim `target` in place to MAX_CAPTURE_SAMPLES by dropping its oldest entries; returns how many were evicted.
+ *
+ * `copyWithin` + `length` is a plain memmove. The `splice(0, evict)` it replaces
+ * allocated and returned an array of the evicted samples on every batch once a
+ * singer's history was full -- garbage nobody read, produced ~100 times a second
+ * exactly while someone is singing.
+ */
+function trimToCap(target: PitchSample[]): number {
   const evict = target.length - MAX_CAPTURE_SAMPLES
-  target.splice(0, evict)
+  if (evict <= 0) return 0
+  target.copyWithin(0, evict)
+  target.length = MAX_CAPTURE_SAMPLES
   return evict
 }
 
@@ -430,25 +437,26 @@ export const usePitchStore = create<PitchStoreState>((set, get) => ({
       }
 
       // Split once, here: every frame carries a level, only pitched frames are
-      // pitch observations. Pushed in place -- no per-batch array copies.
+      // pitch observations. Pushed straight onto the stream's own arrays and
+      // trimmed once afterwards -- no per-batch temporary arrays, no copies.
       const now = Date.now()
-      let pitched: PitchSample[] | null = null
-      let voiced: PitchSample[] | null = null
+      let latestPitched: PitchSample | null = null
       for (let i = 0; i < samples.length; i += 1) {
         const frame = samples[i]
         if (isPitched(frame)) {
-          ;(pitched ??= []).push(frame)
-          ;(voiced ??= []).push(frame)
+          stream.samples.push(frame)
+          stream.voiced.push(frame)
+          latestPitched = frame
         } else if (isVoiced(frame)) {
-          ;(voiced ??= []).push(frame)
+          stream.voiced.push(frame)
         }
       }
-      if (pitched) {
-        stream.dropped += appendInPlace(stream.samples, pitched)
-        stream.latest = pitched[pitched.length - 1]
+      if (latestPitched) {
+        stream.dropped += trimToCap(stream.samples)
+        stream.latest = latestPitched
         stream.latestAt = now
       }
-      if (voiced) stream.voicedDropped += appendInPlace(stream.voiced, voiced)
+      stream.voicedDropped += trimToCap(stream.voiced)
       stream.seq += 1
       stream.lastBatchAt = now
       stream.latencyMs = now - latestFrame.t

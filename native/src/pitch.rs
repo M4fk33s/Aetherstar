@@ -24,6 +24,19 @@
 //! 4x faster this way, and pre-allocated scratch buffers made no measurable
 //! difference, which is why none were added.
 //!
+//! Two further costs are gone without changing a single result:
+//!
+//! * The difference function is evaluated lazily ([`CmndfSearch`]). YIN only
+//!   needs the cumulative curve up to the first dip under the threshold (and
+//!   up to twice that lag for the octave check), so a 440 Hz note stops after
+//!   ~70 of the 229 lags instead of computing all of them and then ignoring
+//!   most. Every value it does compute is the same float, in the same order,
+//!   as the eager version, so the output is bit-identical. A frame with no dip
+//!   (noise) still computes every lag, as before.
+//! * The per-frame buffers (decimated signal, cmndf, refinement scores) live in
+//!   [`Scratch`] and are reused, so a steady stream of frames allocates nothing
+//!   after the first one.
+//!
 //! The detector runs at the device's own sample rate: there is no resampling
 //! step in front of it any more, so there is no resampler to fail and no
 //! "analyse at the wrong rate" fallback to be sharp by.
@@ -87,11 +100,24 @@ pub struct PitchDetector {
     /// are computed once per stream rather than once per window.
     filter_factor: usize,
     filter: Vec<f32>,
+    scratch: Scratch,
+}
+
+/// Per-frame working buffers, kept between frames so the steady state does not
+/// allocate. Contents are meaningless between calls; only the capacity matters.
+#[derive(Default)]
+struct Scratch {
+    /// The low-passed, decimated copy of the window.
+    decimated: Vec<f32>,
+    /// The cumulative mean normalised difference function, grown lag by lag.
+    cmndf: Vec<f32>,
+    /// Difference-function scores for the full-rate refinement lags.
+    refine: Vec<f32>,
 }
 
 impl PitchDetector {
     pub fn new() -> Self {
-        Self { history: VecDeque::with_capacity(HISTORY_LEN + 1), filter_factor: 1, filter: vec![1.0] }
+        Self { history: VecDeque::with_capacity(HISTORY_LEN + 1), filter_factor: 1, filter: vec![1.0], scratch: Scratch::default() }
     }
 
     /// Minimum sample count `detect` needs for the given sample rate, so callers
@@ -133,18 +159,26 @@ impl PitchDetector {
             return None;
         }
 
+        // The scratch buffers are moved out of `self` for the duration of the
+        // frame so the rest of `self` (history, filter) stays freely borrowable.
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let pitch = self.detect_with(samples, sample_rate, &mut scratch);
+        self.scratch = scratch;
+        pitch
+    }
+
+    fn detect_with(&mut self, samples: &[f32], sample_rate: u32, scratch: &mut Scratch) -> Option<PitchResult> {
         let factor = decimation_factor(sample_rate);
         let rate = analysis_rate(sample_rate, factor);
-        let decimated: Vec<f32>;
         let analysis: &[f32] = if factor == 1 {
             samples
         } else {
             self.ensure_filter(factor);
-            decimated = decimate(samples, &self.filter, factor);
-            &decimated
+            decimate_into(samples, &self.filter, factor, &mut scratch.decimated);
+            &scratch.decimated
         };
 
-        // Clamped to half the window so `difference_function` can never read
+        // Clamped to half the window so the difference function can never read
         // past the end of a short window (it reads up to index 2 * tau_max - 1).
         let tau_max = ((rate / MIN_FREQ_HZ).ceil() as usize).min(analysis.len() / 2);
         if tau_max < 8 {
@@ -152,12 +186,11 @@ impl PitchDetector {
         }
         let window = tau_max;
 
-        let diff = difference_function(analysis, window, tau_max);
-        let cmndf = cumulative_mean_normalized_difference(&diff);
+        let mut search = CmndfSearch::new(analysis, window, tau_max, &mut scratch.cmndf);
 
         // No threshold crossing means no periodicity: breath, noise, bleed.
         // That is an unvoiced frame, not a low-confidence pitch.
-        let primary_tau = pick_tau(&cmndf, ABSOLUTE_THRESHOLD)?;
+        let primary_tau = search.pick_tau(ABSOLUTE_THRESHOLD)?;
         // The first dip lies above the frequency cap. Reporting the next dip
         // instead would be an octave (or worse) error, so the frame is unvoiced.
         let min_tau = rate / (MAX_FREQ_HZ * MAX_FREQ_TOLERANCE);
@@ -165,9 +198,9 @@ impl PitchDetector {
             return None;
         }
 
-        let chosen_tau = self.suppress_octave_error(&cmndf, primary_tau, rate, min_tau);
-        let period = refine_period(samples, chosen_tau * factor, factor)
-            .unwrap_or_else(|| parabolic_interpolate(&cmndf, chosen_tau) * factor as f32);
+        let chosen_tau = self.suppress_octave_error(&mut search, primary_tau, rate, min_tau);
+        let period = refine_period(samples, chosen_tau * factor, factor, &mut scratch.refine)
+            .unwrap_or_else(|| parabolic_interpolate(search.through(chosen_tau + 1), chosen_tau) * factor as f32);
         if !period.is_finite() || period <= 0.0 {
             return None;
         }
@@ -175,7 +208,7 @@ impl PitchDetector {
         if hz > MAX_FREQ_HZ * MAX_FREQ_TOLERANCE {
             return None;
         }
-        let confidence = (1.0 - cmndf[chosen_tau]).clamp(0.0, 1.0);
+        let confidence = (1.0 - search.at(chosen_tau)).clamp(0.0, 1.0);
 
         self.history.push_back(hz);
         if self.history.len() > HISTORY_LEN {
@@ -198,25 +231,29 @@ impl PitchDetector {
     /// by the difference function, prefer it. This is a deliberately lightweight
     /// stand-in for pYIN's full HMM/Viterbi candidate decoding, which the
     /// synthetic-fixture tests here do not need.
-    fn suppress_octave_error(&self, cmndf: &[f32], primary_tau: usize, rate: f32, min_tau: f32) -> usize {
+    fn suppress_octave_error(&self, search: &mut CmndfSearch, primary_tau: usize, rate: f32, min_tau: f32) -> usize {
         if self.history.is_empty() {
             return primary_tau;
         }
         let history_avg = self.history.iter().sum::<f32>() / self.history.len() as f32;
 
+        let primary_cmndf = search.at(primary_tau);
         let primary_hz = rate / primary_tau as f32;
         let mut best_tau = primary_tau;
-        let mut best_score = cmndf[primary_tau] + freq_distance(primary_hz, history_avg);
+        let mut best_score = primary_cmndf + freq_distance(primary_hz, history_avg);
 
         for &candidate_tau in &[primary_tau * 2, primary_tau / 2] {
-            if candidate_tau == 0 || candidate_tau >= cmndf.len() || (candidate_tau as f32) < min_tau {
+            if candidate_tau == 0 || candidate_tau >= search.len() || (candidate_tau as f32) < min_tau {
                 continue;
             }
-            if cmndf[candidate_tau] > cmndf[primary_tau] + OCTAVE_CANDIDATE_MARGIN {
+            // The double-period candidate is the only read that makes the lazy
+            // search compute past the first dip, and only when it fits.
+            let candidate_cmndf = search.at(candidate_tau);
+            if candidate_cmndf > primary_cmndf + OCTAVE_CANDIDATE_MARGIN {
                 continue; // meaningfully worse fit -- not a real alternate reading
             }
             let candidate_hz = rate / candidate_tau as f32;
-            let score = cmndf[candidate_tau] + freq_distance(candidate_hz, history_avg);
+            let score = candidate_cmndf + freq_distance(candidate_hz, history_avg);
             if score < best_score {
                 best_score = score;
                 best_tau = candidate_tau;
@@ -278,21 +315,27 @@ fn design_lowpass(factor: usize) -> Vec<f32> {
     coefficients
 }
 
-/// Filters and keeps every `factor`-th output, "valid" mode only (no output
-/// sample depends on audio outside the window), so overlapping windows never
-/// need filter state carried between them.
-fn decimate(samples: &[f32], filter: &[f32], factor: usize) -> Vec<f32> {
+/// Filters and keeps every `factor`-th output into `out` (cleared first),
+/// "valid" mode only (no output sample depends on audio outside the window), so
+/// overlapping windows never need filter state carried between them.
+fn decimate_into(samples: &[f32], filter: &[f32], factor: usize, out: &mut Vec<f32>) {
+    out.clear();
     let taps = filter.len();
     if factor == 0 || taps == 0 || samples.len() < taps {
-        return Vec::new();
+        return;
     }
     let count = (samples.len() - taps) / factor + 1;
-    (0..count)
-        .map(|k| {
-            let start = k * factor;
-            dot(&samples[start..start + taps], filter)
-        })
-        .collect()
+    out.extend((0..count).map(|k| {
+        let start = k * factor;
+        dot(&samples[start..start + taps], filter)
+    }));
+}
+
+#[cfg(test)]
+fn decimate(samples: &[f32], filter: &[f32], factor: usize) -> Vec<f32> {
+    let mut out = Vec::new();
+    decimate_into(samples, filter, factor, &mut out);
+    out
 }
 
 /// log2 distance between two frequencies, used purely as a "closeness to
@@ -364,7 +407,11 @@ fn squared_difference(samples: &[f32], lag: usize, window: usize) -> f32 {
     lanes.iter().sum::<f32>() + tail
 }
 
+/// Reference (eager) YIN steps 1 and 2, kept for the tests that check
+/// [`CmndfSearch`] against them.
+///
 /// YIN step 1: d(tau) = sum_{j=0}^{window-1} (x[j] - x[j+tau])^2
+#[cfg(test)]
 fn difference_function(samples: &[f32], window: usize, tau_max: usize) -> Vec<f32> {
     let mut diff = vec![0.0f32; tau_max + 1];
     for (tau, slot) in diff.iter_mut().enumerate().skip(1) {
@@ -374,6 +421,7 @@ fn difference_function(samples: &[f32], window: usize, tau_max: usize) -> Vec<f3
 }
 
 /// YIN step 2: cumulative mean normalized difference function.
+#[cfg(test)]
 fn cumulative_mean_normalized_difference(diff: &[f32]) -> Vec<f32> {
     let mut cmndf = vec![0.0f32; diff.len()];
     if cmndf.is_empty() {
@@ -392,15 +440,89 @@ fn cumulative_mean_normalized_difference(diff: &[f32]) -> Vec<f32> {
     cmndf
 }
 
-/// YIN step 3: the first local minimum under the absolute threshold.
+/// YIN steps 1 and 2 -- the difference function and its cumulative mean
+/// normalisation -- evaluated one lag at a time, only as far as the search
+/// actually reads.
 ///
-/// There is deliberately no "global minimum" fallback any more. That fallback
-/// gave every window *some* pitch -- breath, room noise, backing-track bleed --
-/// and every one of those then reached scoring as a sung note. No threshold
-/// crossing means no periodicity, and the frame is reported unvoiced.
-///
-/// NaN never satisfies `<`, so a NaN in `cmndf` is simply never picked (the
-/// old fallback's `partial_cmp().unwrap()` on NaN was the 8-player crash).
+/// `cmndf[tau]` depends on `diff[1..=tau]` and nothing later, so computing the
+/// curve up to the lag asked for gives exactly the values the full curve holds
+/// there: same operations, same order. [`CmndfSearch::len`] still reports the
+/// length the full curve would have (`tau_max + 1`), so bounds checks written
+/// against it behave as they always did.
+struct CmndfSearch<'a> {
+    samples: &'a [f32],
+    window: usize,
+    tau_max: usize,
+    /// `cmndf[0..computed]`, with `cmndf[0] = 1.0` as in the eager version.
+    cmndf: &'a mut Vec<f32>,
+    running_sum: f32,
+}
+
+impl<'a> CmndfSearch<'a> {
+    fn new(samples: &'a [f32], window: usize, tau_max: usize, cmndf: &'a mut Vec<f32>) -> Self {
+        cmndf.clear();
+        cmndf.push(1.0);
+        Self { samples, window, tau_max, cmndf, running_sum: 0.0 }
+    }
+
+    /// The length of the full curve, whether or not it has all been computed.
+    fn len(&self) -> usize {
+        self.tau_max + 1
+    }
+
+    /// Computes lags up to and including `tau` (capped at `tau_max`).
+    fn fill_to(&mut self, tau: usize) {
+        let upto = tau.min(self.tau_max);
+        while self.cmndf.len() <= upto {
+            let lag = self.cmndf.len();
+            let diff = squared_difference(self.samples, lag, self.window);
+            self.running_sum += diff;
+            self.cmndf.push(if self.running_sum == 0.0 { 1.0 } else { diff * lag as f32 / self.running_sum });
+        }
+    }
+
+    /// `cmndf[tau]`; `tau` must be at most `tau_max`.
+    fn at(&mut self, tau: usize) -> f32 {
+        self.fill_to(tau);
+        self.cmndf[tau]
+    }
+
+    /// The curve computed so far, extended to cover `tau` (capped at `tau_max`).
+    fn through(&mut self, tau: usize) -> &[f32] {
+        self.fill_to(tau);
+        self.cmndf
+    }
+
+    /// YIN step 3: the first local minimum under the absolute threshold.
+    ///
+    /// There is deliberately no "global minimum" fallback any more. That
+    /// fallback gave every window *some* pitch -- breath, room noise,
+    /// backing-track bleed -- and every one of those then reached scoring as a
+    /// sung note. No threshold crossing means no periodicity, and the frame is
+    /// reported unvoiced.
+    ///
+    /// NaN never satisfies `<`, so a NaN in the curve is simply never picked
+    /// (the old fallback's `partial_cmp().unwrap()` on NaN was the 8-player
+    /// crash).
+    fn pick_tau(&mut self, threshold: f32) -> Option<usize> {
+        let len = self.len();
+        let mut tau = 2;
+        while tau + 1 < len {
+            if self.at(tau) < threshold {
+                while tau + 1 < len && self.at(tau + 1) < self.at(tau) {
+                    tau += 1;
+                }
+                return Some(tau);
+            }
+            tau += 1;
+        }
+        None
+    }
+}
+
+/// Reference (eager) version of [`CmndfSearch::pick_tau`] over a finished
+/// curve; the tests check the lazy one against it.
+#[cfg(test)]
 fn pick_tau(cmndf: &[f32], threshold: f32) -> Option<usize> {
     let mut tau = 2;
     while tau + 1 < cmndf.len() {
@@ -422,7 +544,7 @@ fn pick_tau(cmndf: &[f32], threshold: f32) -> Option<usize> {
 /// on the original samples for every lag in `centre_lag +/- (factor + 1)` --
 /// a few thousand multiply-adds -- and fits a parabola through the minimum and
 /// its two neighbours. Returns `None` when the window is too short to do so.
-fn refine_period(samples: &[f32], centre_lag: usize, factor: usize) -> Option<f32> {
+fn refine_period(samples: &[f32], centre_lag: usize, factor: usize, diffs: &mut Vec<f32>) -> Option<f32> {
     let reach = factor.max(1) + 1;
     let lo = centre_lag.saturating_sub(reach).max(1);
     let hi = centre_lag + reach;
@@ -433,7 +555,8 @@ fn refine_period(samples: &[f32], centre_lag: usize, factor: usize) -> Option<f3
     if window < 8 {
         return None;
     }
-    let diffs: Vec<f32> = (lo..=hi).map(|lag| squared_difference(samples, lag, window)).collect();
+    diffs.clear();
+    diffs.extend((lo..=hi).map(|lag| squared_difference(samples, lag, window)));
     // Interior points only, so the parabola has a neighbour on each side.
     let best = (1..diffs.len() - 1).min_by(|&a, &b| diffs[a].total_cmp(&diffs[b]))?;
     let (y0, y1, y2) = (diffs[best - 1], diffs[best], diffs[best + 1]);
@@ -829,6 +952,50 @@ mod tests {
             let samples = vec![0.5f32; len];
             assert_close(rms(&samples), 0.5, &format!("rms, len {len}"));
         }
+    }
+
+    /// The lazy search must hand back exactly what the eager difference
+    /// function and normalisation would have, lag for lag, and pick the same
+    /// dip -- the detector's output is promised bit-identical to the eager one.
+    #[test]
+    fn lazy_cmndf_search_matches_the_eager_curve_and_pick() {
+        let rate = 16_000u32;
+        let tau_max = 229usize;
+        let n = tau_max * 2;
+        let signals: Vec<(&str, Vec<f32>)> = vec![
+            ("sine 110", synth_sine(110.0, rate, n)),
+            ("sine 440", synth_sine(440.0, rate, n)),
+            ("sine 1100", synth_sine(1100.0, rate, n)),
+            ("saw 196", synth_sawtooth(196.0, 6000.0, rate, n)),
+            ("noise", synth_noise(9, n)),
+            ("silence", vec![0.0; n]),
+        ];
+        for (name, signal) in &signals {
+            let eager = cumulative_mean_normalized_difference(&difference_function(signal, tau_max, tau_max));
+            let mut buffer = Vec::new();
+            let mut search = CmndfSearch::new(signal, tau_max, tau_max, &mut buffer);
+            assert_eq!(search.len(), eager.len(), "{name}: length");
+            // Out of order on purpose: asking for a later lag first must not change an earlier one.
+            for tau in (0..eager.len()).rev().step_by(7).chain(0..eager.len()) {
+                assert_eq!(search.at(tau).to_bits(), eager[tau].to_bits(), "{name}: cmndf[{tau}]");
+            }
+            let mut buffer = Vec::new();
+            let mut fresh = CmndfSearch::new(signal, tau_max, tau_max, &mut buffer);
+            assert_eq!(fresh.pick_tau(ABSOLUTE_THRESHOLD), pick_tau(&eager, ABSOLUTE_THRESHOLD), "{name}: picked tau");
+        }
+    }
+
+    /// The point of the lazy search: a high note's first dip is found long
+    /// before the end of the lag range.
+    #[test]
+    fn lazy_cmndf_search_stops_early_on_a_high_note() {
+        let tau_max = 229usize;
+        let signal = synth_sine(660.0, 16_000, tau_max * 2);
+        let mut buffer = Vec::new();
+        let mut search = CmndfSearch::new(&signal, tau_max, tau_max, &mut buffer);
+        let tau = search.pick_tau(ABSOLUTE_THRESHOLD).expect("a clean sine has a dip");
+        assert!((24..=25).contains(&tau), "660 Hz at 16 kHz is a ~24.2 sample period, got {tau}");
+        assert!(buffer.len() < tau_max / 4, "computed {} of {} lags", buffer.len(), tau_max + 1);
     }
 
     /// Decimation feeds the whole coarse search, so it must come out the same

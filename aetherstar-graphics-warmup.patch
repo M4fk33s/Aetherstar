@@ -1,0 +1,503 @@
+diff -ruN a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md	2026-12-15 06:28:12.864494276 +0000
++++ b/CHANGELOG.md	2026-12-15 06:39:41.168754612 +0000
+@@ -39,6 +39,11 @@
+ 
+ ### Changed
+ 
++- The first note of a song no longer causes a long frame. The first time the browser paints a hit
++  burst, the golden spark under a note you are landing, or the tier words, it has to compile GPU
++  programs and build layers, and that used to happen on the singer's first note. These effects are
++  now drawn once, invisibly, during the lead-in (the GPU burst layer once, each lane's hit words
++  and spark one lane at a time), so the first real hit costs the same as the hundredth.
+ - Pitch analysis does less work per frame without changing what it reports: the detector only
+   computes the difference function as far as it needs to (a high note stops after a fraction of the
+   lags), reuses its buffers between frames, and the capture thread reads the audio ring in bulk
+diff -ruN a/src/game/effects/LaneHitFx.tsx b/src/game/effects/LaneHitFx.tsx
+--- a/src/game/effects/LaneHitFx.tsx	2026-12-15 06:28:13.236172778 +0000
++++ b/src/game/effects/LaneHitFx.tsx	2026-12-15 06:39:41.179990586 +0000
+@@ -18,7 +18,7 @@
+ import { hitSfxGate } from './hitSfxGate'
+ import { isGoldenNote } from './noteKindRegistry'
+ import { GOLDEN_EMPHASIS } from './burst/burstCurves'
+-import { registerBurstAnchor, spawnBurst, useBurstGpuReady, type BurstAnchor } from './burst/burstRenderer'
++import { parseCssColor, registerBurstAnchor, spawnBurst, useBurstGpuReady, type BurstAnchor } from './burst/burstRenderer'
+ 
+ /** The word outlives its burst by this much, so the last thing to fade is the thing you read. */
+ export const HIT_FX_LIFETIME_PADDING_MS = 140
+@@ -33,6 +33,27 @@
+  */
+ export const REDUCED_MOTION_DWELL_MS = 1400
+ 
++/**
++ * Warm-up of the pooled slots (see `LaneHitFx`'s warm-up effect).
++ *
++ * The first time each kind of thing is painted -- a glowing word, the radial
++ * bloom, the golden starburst -- the browser compiles the GPU programs and
++ * builds the layers for it, which is a long frame. These constants spread that
++ * over the lead-in instead of the first note: lane by lane, one slot at a time.
++ */
++const WARM_UP_FIRST_DELAY_MS = 500
++const WARM_UP_LANE_STAGGER_MS = 90
++const WARM_UP_PASS_MS = 160
++const WARM_UP_LANES = 8
++/** The outcomes painted once each: every tier, and the golden variant. */
++const WARM_UP_PASSES: ReadonlyArray<{ tier: HitTier; golden: boolean }> = [
++  { tier: 'epic', golden: false },
++  { tier: 'good', golden: false },
++  { tier: 'awful', golden: false },
++  { tier: 'epic', golden: true },
++]
++let warmUpLaneCounter = 0
++
+ /** One shared geometry for every slot of every lane -- deterministic, so it is built exactly once per process. */
+ const BURST_PARTICLES = createBurstParticles()
+ 
+@@ -190,6 +211,59 @@
+     }
+   }, [])
+ 
++  /**
++   * Paints each kind of burst once, invisibly, before the first real hit.
++   *
++   * A slot is shown at 1% opacity (`data-warm`) with the same word, glow, bloom
++   * and animation a real hit uses, so the browser does its first-time work --
++   * glyph and blur rasterisation, GPU programs, compositor layers -- during the
++   * lead-in. Lanes start 90 ms apart so eight of them do not make one big frame.
++   * It stops the moment a real hit has used the pool.
++   */
++  useEffect(() => {
++    if (reduceMotion) return
++    const lane = warmUpLaneCounter % WARM_UP_LANES
++    warmUpLaneCounter += 1
++    const timers: ReturnType<typeof setTimeout>[] = []
++
++    WARM_UP_PASSES.forEach(({ tier, golden }, pass) => {
++      const startAt = WARM_UP_FIRST_DELAY_MS + lane * WARM_UP_LANE_STAGGER_MS + pass * WARM_UP_PASS_MS
++      timers.push(
++        setTimeout(() => {
++          if (cursorRef.current > 0) return
++          const handle = slotsRef.current[pass % BURST_POOL_SIZE]
++          if (!handle) return
++          const { color: sparkColor, laneHeightPx: laneHeight } = latestRef.current
++          const slot = handle.root
++          const hitColor = golden ? GOLDEN_COLOR : TIER_COLOR[tier]
++          // The lane's own colour is parsed here, not on its first hit.
++          parseCssColor(sparkColor)
++          slot.dataset.warm = 'true'
++          slot.dataset.tier = tier
++          slot.dataset.golden = golden ? 'true' : 'false'
++          slot.style.setProperty('--ae-hit-color', hitColor)
++          slot.style.setProperty('--ae-hit-spark', golden ? GOLDEN_COLOR : sparkColor)
++          slot.style.setProperty('--ae-hit-rise', '-14px')
++          slot.style.setProperty('--ae-hit-duration', `${WARM_UP_PASS_MS}ms`)
++          slot.style.setProperty('--ae-hit-bloom', `${burstBloomPx(laneHeight, tier, golden)}px`)
++          handle.word.textContent = hitLabelFor(tier, golden)
++          slot.dataset.firing = 'true'
++          timers.push(
++            setTimeout(() => {
++              // A real hit has taken the slot over (it deletes the marker): leave it be.
++              if (slot.dataset.warm !== 'true') return
++              delete slot.dataset.warm
++              slot.dataset.firing = 'false'
++              slot.dataset.golden = 'false'
++            }, WARM_UP_PASS_MS),
++          )
++        }, startAt),
++      )
++    })
++
++    return () => timers.forEach((timer) => clearTimeout(timer))
++  }, [reduceMotion])
++
+   const fire = useCallback((event: HitEvent) => {
+     const {
+       color: sparkColor,
+@@ -207,6 +281,8 @@
+     const handle = slotsRef.current[slotIndex]
+     if (!handle) return
+     const slot = handle.root
++    // A real hit takes the slot over from any warm-up still holding it.
++    if (slot.dataset.warm) delete slot.dataset.warm
+ 
+     const noteY = resolveY(event.noteId) ?? laneHeight / 2
+     const y = Math.min(Math.max(noteY, EDGE_MARGIN_PX), Math.max(EDGE_MARGIN_PX, laneHeight - EDGE_MARGIN_PX))
+diff -ruN a/src/game/effects/LaneSustainFx.tsx b/src/game/effects/LaneSustainFx.tsx
+--- a/src/game/effects/LaneSustainFx.tsx	2026-12-15 06:28:13.236242712 +0000
++++ b/src/game/effects/LaneSustainFx.tsx	2026-12-15 06:39:41.180010708 +0000
+@@ -16,6 +16,20 @@
+   set(noteY: number | null): void
+ }
+ 
++/**
++ * The first time the spark lights, the browser has to rasterise its two blurred
++ * halos and build the layers for the core and the trailing sparks -- a long
++ * frame at the singer's first note, and only then. So it is lit once, at 1%
++ * opacity, during the lead-in, lane by lane. It is marked `data-warm`, which
++ * the stylesheet treats like `data-on` but which the lane never reads as "the
++ * singer is on a note".
++ */
++const WARM_UP_DELAY_MS = 800
++const WARM_UP_LANE_STAGGER_MS = 90
++const WARM_UP_HOLD_MS = 200
++const WARM_UP_LANES = 8
++let warmUpLaneCounter = 0
++
+ interface LaneSustainFxProps {
+   /** Filled in at mount with this layer's imperative handle. */
+   handle: MutableRefObject<SustainHandle | null>
+@@ -71,6 +85,8 @@
+       set(noteY) {
+         if (noteY === lastRef.current) return
+         lastRef.current = noteY
++        // The real spark replaces a warm-up still lit.
++        if (element.dataset.warm) delete element.dataset.warm
+         if (noteY === null) {
+           element.dataset.on = 'false'
+           return
+@@ -83,8 +99,22 @@
+       },
+     }
+ 
++    const lane = warmUpLaneCounter % WARM_UP_LANES
++    warmUpLaneCounter += 1
++    let release: ReturnType<typeof setTimeout> | null = null
++    const warmTimer = setTimeout(() => {
++      // The singer got there first: the spark is already warm (and in use).
++      if (lastRef.current !== null) return
++      element.dataset.warm = 'true'
++      release = setTimeout(() => {
++        delete element.dataset.warm
++      }, WARM_UP_HOLD_MS)
++    }, WARM_UP_DELAY_MS + lane * WARM_UP_LANE_STAGGER_MS)
++
+     const ref = handle
+     return () => {
++      clearTimeout(warmTimer)
++      if (release !== null) clearTimeout(release)
+       ref.current = null
+       lastRef.current = null
+     }
+diff -ruN a/src/game/effects/__tests__/LaneHitFx.test.tsx b/src/game/effects/__tests__/LaneHitFx.test.tsx
+--- a/src/game/effects/__tests__/LaneHitFx.test.tsx	2026-12-15 06:28:13.236290422 +0000
++++ b/src/game/effects/__tests__/LaneHitFx.test.tsx	2026-12-15 06:39:41.180045388 +0000
+@@ -72,6 +72,66 @@
+     expect(firingSlots()).toHaveLength(0)
+   })
+ 
++  describe('warm-up before the first hit', () => {
++    function warmSlots() {
++      return screen.getAllByTestId('hit-fx-slot').filter((slot) => slot.dataset.warm === 'true')
++    }
++
++    /** Which lane of the stack this is (and so when its warm-up is due) depends on how many mounted before it. */
++    function advanceUntilWarm() {
++      for (let elapsed = 0; elapsed < 3_000 && warmSlots().length === 0; elapsed += 20) {
++        act(() => {
++          vi.advanceTimersByTime(20)
++        })
++      }
++    }
++
++    it('paints the slots once during the lead-in and leaves the pool idle afterwards', () => {
++      renderLane()
++      expect(firingSlots()).toHaveLength(0)
++
++      // Mid-warm-up: a slot is showing, but marked as the invisible warm-up pass.
++      advanceUntilWarm()
++      expect(warmSlots().length).toBeGreaterThan(0)
++      expect(warmSlots().every((slot) => slot.dataset.firing === 'true')).toBe(true)
++
++      // Long after: every slot is back to rest, nothing is left marked or showing.
++      act(() => {
++        vi.advanceTimersByTime(5_000)
++      })
++      expect(warmSlots()).toHaveLength(0)
++      expect(firingSlots()).toHaveLength(0)
++      screen.getAllByTestId('hit-fx-slot').forEach((slot) => expect(slot).toHaveAttribute('data-golden', 'false'))
++    })
++
++    it('hands the slot to a real hit that lands mid-warm-up, and never cuts it short', () => {
++      renderLane()
++      advanceUntilWarm()
++      expect(warmSlots().length).toBeGreaterThan(0)
++
++      record(hit({ tier: 'good' }))
++      const word = firingSlots().find((slot) => slot.dataset.warm !== 'true')
++      expect(word).toBeDefined()
++      expect(word).toHaveAttribute('data-tier', 'good')
++
++      // The warm-up's own cleanup fires while the real burst is still playing.
++      act(() => {
++        vi.advanceTimersByTime(200)
++      })
++      expect(word).toHaveAttribute('data-firing', 'true')
++    })
++
++    it('does not warm up for a player who asked for reduced motion', () => {
++      mocks.reducedMotion = true
++      renderLane()
++      act(() => {
++        vi.advanceTimersByTime(3_000)
++      })
++      expect(warmSlots()).toHaveLength(0)
++      expect(firingSlots()).toHaveLength(0)
++    })
++  })
++
+   it('pops the tier word the player reads, not the engine name for it', () => {
+     renderLane()
+     record(hit({ tier: 'epic' }))
+diff -ruN a/src/game/effects/__tests__/LaneSustainFxWarmUp.test.tsx b/src/game/effects/__tests__/LaneSustainFxWarmUp.test.tsx
+--- a/src/game/effects/__tests__/LaneSustainFxWarmUp.test.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/game/effects/__tests__/LaneSustainFxWarmUp.test.tsx	2026-12-15 06:39:41.180034974 +0000
+@@ -0,0 +1,68 @@
++import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
++import { render, screen, act } from '@testing-library/react'
++import { createRef } from 'react'
++import { LaneSustainFx, type SustainHandle } from '../LaneSustainFx'
++
++function renderSustain() {
++  const handle = createRef<SustainHandle | null>() as { current: SustainHandle | null }
++  render(<LaneSustainFx handle={handle} color="oklch(0.78 0.19 195)" />)
++  return { handle, root: screen.getByTestId('lane-sustain-fx') }
++}
++
++/** When a lane's warm-up is due depends on how many mounted before it, so step until it is lit. */
++function advanceUntilWarm(root: HTMLElement) {
++  for (let elapsed = 0; elapsed < 3_000 && root.dataset.warm !== 'true'; elapsed += 20) {
++    act(() => {
++      vi.advanceTimersByTime(20)
++    })
++  }
++}
++
++describe('LaneSustainFx warm-up', () => {
++  beforeEach(() => {
++    vi.useFakeTimers()
++  })
++  afterEach(() => {
++    vi.useRealTimers()
++  })
++
++  it('lights once, invisibly, in the lead-in and is out again afterwards', () => {
++    const { root } = renderSustain()
++    expect(root).toHaveAttribute('data-on', 'false')
++
++    advanceUntilWarm(root)
++    // Lit for the browser's sake only: as far as the lane is concerned nobody is on a note.
++    expect(root).toHaveAttribute('data-warm', 'true')
++    expect(root).toHaveAttribute('data-on', 'false')
++
++    act(() => {
++      vi.advanceTimersByTime(1_000)
++    })
++    expect(root).toHaveAttribute('data-on', 'false')
++    expect(root).not.toHaveAttribute('data-warm')
++  })
++
++  it('leaves a spark the singer lit during the warm-up alone', () => {
++    const { handle, root } = renderSustain()
++    advanceUntilWarm(root)
++    expect(root).toHaveAttribute('data-warm', 'true')
++
++    act(() => handle.current?.set(40))
++    // The real spark takes over at once, not when the warm-up's hold runs out.
++    expect(root).not.toHaveAttribute('data-warm')
++    act(() => {
++      vi.advanceTimersByTime(1_000)
++    })
++    expect(root).toHaveAttribute('data-on', 'true')
++  })
++
++  it('does not light at all when the singer was already on a note before it was due', () => {
++    const { handle, root } = renderSustain()
++    act(() => handle.current?.set(40))
++    act(() => {
++      vi.advanceTimersByTime(2_000)
++    })
++    expect(root).not.toHaveAttribute('data-warm')
++    expect(root).toHaveAttribute('data-on', 'true')
++  })
++})
+diff -ruN a/src/game/effects/burst/burstRenderer.ts b/src/game/effects/burst/burstRenderer.ts
+--- a/src/game/effects/burst/burstRenderer.ts	2026-12-15 06:28:13.236729612 +0000
++++ b/src/game/effects/burst/burstRenderer.ts	2026-12-15 06:39:41.180197121 +0000
+@@ -2,8 +2,10 @@
+ import { cancelFrame, frame } from 'framer-motion'
+ import { isSongPaused } from '../../../stage/pause/pauseStore'
+ import { createBurstParticles } from '../hitFx'
++import { GOLDEN_COLOR, TIER_COLOR } from '../../hud/tierColor'
+ import {
+   BURST_FLOATS,
++  GOLDEN_EMPHASIS,
+   MAX_BURSTS,
+   MAX_PARTICLES,
+   burstLifetimeMs,
+@@ -189,6 +191,12 @@
+ const MAX_FRAME_DT_MS = 64
+ /** Backing-store resolution cap. Sparks are soft, so a 4K display does not need 4K of them. */
+ const MAX_PIXEL_RATIO = 1.5
++/**
++ * How long after the layer comes up it is exercised once (see `warm` below):
++ * late enough that the stage's own mount work -- the video, the lanes -- is
++ * done, early enough that it is over long before the first note of any song.
++ */
++const WARM_UP_DELAY_MS = 350
+ 
+ interface GpuResources {
+   program: WebGLProgram
+@@ -303,6 +311,7 @@
+   let lastWallMs = 0
+   let framesSinceRectRead = 0
+   let running = false
++  let warmTimer: ReturnType<typeof setTimeout> | null = null
+ 
+   const readCanvasRect = (now: number) => {
+     const rect = canvas.getBoundingClientRect()
+@@ -378,6 +387,64 @@
+     gl.bindVertexArray(null)
+   }
+ 
++  /**
++   * Pays the first-hit costs up front, while nobody is watching.
++   *
++   * WebGL defers real work to the first draw: on Windows the browser's GL
++   * layer (ANGLE) translates and compiles the shaders then, not at
++   * `linkProgram`, and the canvas's backing store and compositor layer are
++   * only created once something is drawn into it. Left alone, all of that
++   * lands on the frame of the singer's first hit -- the one that measured as a
++   * 70-130 ms frame in the first seconds of a song and never again. So the
++   * pipeline is run once now: one full golden burst (every code path of the
++   * shader), then cleared in the same task so nothing is ever presented. The
++   * colours the burst will use are parsed here too, which creates the 2D
++   * canvas `parseCssColor` needs the first time it sees an `oklch()` value.
++   *
++   * Best effort, and a no-op once a real burst has been spawned.
++   */
++  const warm = () => {
++    warmTimer = null
++    if (!resources || running || count > 0) return
++    try {
++      Object.values(TIER_COLOR).forEach(parseCssColor)
++      parseCssColor(GOLDEN_COLOR)
++
++      const record = new Float32Array(BURST_FLOATS)
++      packBurst(record, 0, {
++        originX: cssWidth / 2,
++        originY: cssHeight / 2,
++        startMs: 0,
++        durationMs: 600,
++        hit: [1, 1, 1],
++        spark: [1, 1, 1],
++        bloomPx: 48,
++        emphasis: GOLDEN_EMPHASIS,
++        golden: true,
++        particleCount: MAX_PARTICLES,
++        clip: [0, 0, cssWidth, cssHeight],
++      })
++      gl.viewport(0, 0, canvas.width, canvas.height)
++      gl.clearColor(0, 0, 0, 0)
++      gl.clear(gl.COLOR_BUFFER_BIT)
++      gl.useProgram(resources.program)
++      gl.bindVertexArray(resources.vao)
++      gl.bindBuffer(gl.ARRAY_BUFFER, resources.buffer)
++      gl.bufferSubData(gl.ARRAY_BUFFER, 0, record, 0, BURST_FLOATS)
++      gl.uniform1f(resources.uTime, 150)
++      gl.uniform2f(resources.uCanvas, cssWidth, cssHeight)
++      gl.enable(gl.BLEND)
++      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
++      gl.drawArraysInstanced(gl.TRIANGLES, 0, VERTICES_PER_BURST, 1)
++      gl.bindVertexArray(null)
++      gl.clear(gl.COLOR_BUFFER_BIT)
++      // The buffer now holds the warm-up record, not the live bursts.
++      uploadPending = true
++    } catch {
++      // Nothing here is needed for correctness; the first real hit just pays for itself.
++    }
++  }
++
+   const startLoop = () => {
+     if (running) return
+     running = true
+@@ -438,6 +505,8 @@
+       resize()
+       activeSpawn = spawn
+       setStatus('ready')
++      if (warmTimer !== null) clearTimeout(warmTimer)
++      warmTimer = setTimeout(warm, WARM_UP_DELAY_MS)
+       return true
+     } catch (error) {
+       console.warn('[burst] GPU burst layer unavailable, using DOM bursts:', error)
+@@ -451,6 +520,8 @@
+   const onContextLost = (event: Event) => {
+     event.preventDefault()
+     stopLoop()
++    if (warmTimer !== null) clearTimeout(warmTimer)
++    warmTimer = null
+     count = 0
+     resources = null
+     activeSpawn = null
+@@ -473,6 +544,8 @@
+ 
+   return () => {
+     stopLoop()
++    if (warmTimer !== null) clearTimeout(warmTimer)
++    warmTimer = null
+     observer?.disconnect()
+     window.removeEventListener('resize', markRectsDirty)
+     canvas.removeEventListener('webglcontextlost', onContextLost)
+diff -ruN a/src/styles/gameplay-fx.css b/src/styles/gameplay-fx.css
+--- a/src/styles/gameplay-fx.css	2026-12-15 06:28:13.256948207 +0000
++++ b/src/styles/gameplay-fx.css	2026-12-15 06:39:41.185523492 +0000
+@@ -26,6 +26,13 @@
+   display: block;
+ }
+ 
++/* The warm-up pass (LaneHitFx): painted for real, so the browser does its
++   first-time work, but at 1% opacity so nobody sees it. A real hit removes
++   the marker. */
++.ae-hit-slot[data-warm='true'] {
++  opacity: 0.01;
++}
++
+ /* The impact bloom: the white-hot flash the burst opens on, a full frame before
+    the sparks are clear of it.
+ 
+@@ -1005,11 +1012,19 @@
+   transition: opacity 90ms linear;
+ }
+ 
+-.ae-sustain[data-on='true'] {
++.ae-sustain[data-on='true'],
++.ae-sustain[data-warm='true'] {
+   opacity: 1;
+   will-change: transform, opacity;
+ }
+ 
++/* The warm-up pass (LaneSustainFx): lit for real, once, in the lead-in, but at
++   1% opacity. `data-warm` is its own attribute so `data-on` keeps meaning
++   exactly "the singer is on a note". Must stay after the rule above. */
++.ae-sustain[data-warm='true'] {
++  opacity: 0.01;
++}
++
+ .ae-sustain-core,
+ .ae-sustain-spark {
+   position: absolute;
+@@ -1037,11 +1052,13 @@
+   box-shadow: 0 0 8px rgba(255, 214, 107, 0.95);
+ }
+ 
+-.ae-sustain[data-on='true'] .ae-sustain-core {
++.ae-sustain[data-on='true'] .ae-sustain-core,
++.ae-sustain[data-warm='true'] .ae-sustain-core {
+   animation: aeSustainCore 520ms cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+ }
+ 
+-.ae-sustain[data-on='true'] .ae-sustain-spark {
++.ae-sustain[data-on='true'] .ae-sustain-spark,
++.ae-sustain[data-warm='true'] .ae-sustain-spark {
+   animation: aeSustainSpark 620ms linear infinite;
+ }
+ 

@@ -224,6 +224,51 @@ describe('PerfRecorder', () => {
       expect(report.longAnimationFrames).toEqual({ count: 2, totalMs: 160, maxMs: 90, blockingMs: 50 })
     })
 
+    it('says where the slowest long frames spent their time, and keeps only the worst few', () => {
+      const world = fakeWorld()
+      const recorder = new PerfRecorder(world.env)
+      recorder.start()
+      const started = world.env.now()
+
+      world.emit('long-animation-frame', [
+        {
+          duration: 100,
+          blockingDuration: 0,
+          startTime: started + 2000,
+          renderStart: started + 2030,
+          styleAndLayoutStart: started + 2080,
+          scripts: [
+            { duration: 4, invokerType: 'user-callback', sourceURL: 'file:///C:/Users/someone/app/assets/index-abc.js', sourceFunctionName: 'tick', forcedStyleAndLayoutDuration: 0 },
+            { duration: 25, invokerType: 'event-listener', sourceURL: 'app://x/assets/index-abc.js?v=1', sourceFunctionName: 'onPitch', forcedStyleAndLayoutDuration: 12.34 },
+          ],
+        },
+      ])
+      // Six more, so the cap has to drop the fastest.
+      for (let i = 0; i < 6; i += 1) {
+        world.emit('long-animation-frame', [{ duration: 60 + i, startTime: started + 3000 + i * 100 }])
+      }
+      const report = recorder.stop()!
+
+      expect(report.longAnimationFrames?.count).toBe(7)
+      const details = report.longFrameDetails!
+      expect(details).toHaveLength(5)
+      expect(details.map((frame) => frame.durationMs)).toEqual([100, 65, 64, 63, 62])
+      expect(details[0]).toMatchObject({ atMs: 2000, durationMs: 100, beforeRenderMs: 30, renderMs: 70, styleAndLayoutMs: 20 })
+      // The slowest script first; file names only, never a path or a query.
+      expect(details[0].scripts).toEqual([
+        { invoker: 'event-listener', source: 'index-abc.js', fn: 'onPitch', ms: 25, forcedLayoutMs: 12.3 },
+        { invoker: 'user-callback', source: 'index-abc.js', fn: 'tick', ms: 4, forcedLayoutMs: 0 },
+      ])
+    })
+
+    it('leaves the detail out when the browser gives none', () => {
+      const world = fakeWorld()
+      const recorder = new PerfRecorder(world.env)
+      recorder.start()
+      world.emit('long-animation-frame', [{ duration: 90, blockingDuration: 40 }])
+      expect(recorder.stop()!.longFrameDetails).toBeUndefined()
+    })
+
     it('is zero, not missing, when the browser can report them and there were none', () => {
       const world = fakeWorld()
       const recorder = new PerfRecorder(world.env)

@@ -57,6 +57,28 @@ pub fn push_whole(producer: &mut Producer<f32>, data: &[f32]) -> bool {
     true
 }
 
+/// Moves everything currently in the ring into `windows`, in one bulk read.
+///
+/// The consumer used to `pop()` one sample at a time: every pop is its own
+/// pair of atomic operations on the ring's shared indices, ~48,000 of them a
+/// second per channel, and one more cache line bounced with the audio
+/// callback each time. A chunk read takes the same samples with one
+/// publication of the read position at the end. Returns whether anything came out.
+pub fn drain_ring(consumer: &mut Consumer<f32>, windows: &mut WindowAssembler) -> bool {
+    let available = consumer.slots();
+    if available == 0 {
+        return false;
+    }
+    let Ok(chunk) = consumer.read_chunk(available) else {
+        return false;
+    };
+    let (first, second) = chunk.as_slices();
+    windows.extend_from_slice(first);
+    windows.extend_from_slice(second);
+    chunk.commit_all();
+    true
+}
+
 /// Wall-clock now, in epoch milliseconds -- the unit and epoch every pitch
 /// frame's `t` travels in. Allocation- and lock-free, so it is
 /// safe to call from the audio callback.
@@ -179,7 +201,14 @@ pub struct WindowAssembler {
     hop_frames: usize,
     max_backlog_frames: usize,
     buffer: Vec<f32>,
-    /// Absolute frame index (since the stream opened) of `buffer[0]`.
+    /// Index in `buffer` (in samples, always a whole number of frames) of the
+    /// oldest audio still wanted. Consumed audio is not shifted out of the
+    /// front on every hop -- that moved the whole buffer 100 times a second --
+    /// but left behind the head and dropped in one go once enough has built up.
+    head: usize,
+    /// Consumed samples that may pile up in front of `head` before they are dropped.
+    compact_threshold: usize,
+    /// Absolute frame index (since the stream opened) of `buffer[head]`.
     start_frame: u64,
 }
 
@@ -188,38 +217,60 @@ impl WindowAssembler {
         let channels = channels.max(1);
         let window_frames = window_frames.max(1);
         let hop_frames = hop_frames.clamp(1, window_frames);
-        let capacity = (window_frames + max_backlog_frames + hop_frames).saturating_mul(channels);
-        Self { channels, window_frames, hop_frames, max_backlog_frames, buffer: Vec::with_capacity(capacity), start_frame: 0 }
+        // Four windows of dead audio may sit in front of the head before a
+        // compaction, so one memmove is spread over ~4 windows' worth of hops.
+        let compact_threshold = window_frames.saturating_mul(4).saturating_mul(channels);
+        let capacity = (window_frames + max_backlog_frames + hop_frames).saturating_mul(channels).saturating_add(compact_threshold);
+        Self {
+            channels,
+            window_frames,
+            hop_frames,
+            max_backlog_frames,
+            buffer: Vec::with_capacity(capacity),
+            head: 0,
+            compact_threshold,
+            start_frame: 0,
+        }
     }
 
-    pub fn push(&mut self, sample: f32) {
-        self.buffer.push(sample);
-    }
-
-    #[allow(dead_code)] // exercised by tests; the consumer loop pushes sample by sample from the ring
     pub fn extend_from_slice(&mut self, samples: &[f32]) {
         self.buffer.extend_from_slice(samples);
+    }
+
+    /// Whole frames buffered from the head on.
+    fn queued_frames(&self) -> usize {
+        (self.buffer.len() - self.head) / self.channels
+    }
+
+    /// Drops the consumed audio in front of the head.
+    fn compact(&mut self) {
+        if self.head > 0 {
+            self.buffer.drain(..self.head);
+            self.head = 0;
+        }
     }
 
     /// Drops everything but the newest complete window when more than
     /// `max_backlog_frames` of audio is queued behind it. Returns the number
     /// of frames skipped (0 in normal operation).
     pub fn trim_backlog(&mut self) -> usize {
-        let frames = self.buffer.len() / self.channels;
+        let frames = self.queued_frames();
         if frames <= self.window_frames + self.max_backlog_frames {
             return 0;
         }
         let skip = frames - self.window_frames;
-        self.buffer.drain(..skip * self.channels);
+        self.head += skip * self.channels;
         self.start_frame += skip as u64;
+        // A stall is the rare case, and it just made a lot of dead audio.
+        self.compact();
         skip
     }
 
     /// The oldest complete window, interleaved, if one is buffered.
     pub fn window(&self) -> Option<&[f32]> {
         let needed = self.window_frames * self.channels;
-        if self.buffer.len() >= needed {
-            Some(&self.buffer[..needed])
+        if self.buffer.len() - self.head >= needed {
+            Some(&self.buffer[self.head..self.head + needed])
         } else {
             None
         }
@@ -233,10 +284,13 @@ impl WindowAssembler {
 
     /// Moves on by one hop, keeping the overlap for the next window.
     pub fn advance(&mut self) {
-        let consumed = (self.hop_frames * self.channels).min(self.buffer.len());
+        let consumed = (self.hop_frames * self.channels).min(self.buffer.len() - self.head);
         let consumed = consumed - consumed % self.channels;
-        self.buffer.drain(..consumed);
+        self.head += consumed;
         self.start_frame += (consumed / self.channels) as u64;
+        if self.head >= self.compact_threshold {
+            self.compact();
+        }
     }
 }
 
@@ -520,6 +574,63 @@ mod tests {
         assert_eq!(windows.window_centre_frame(), 4.0);
         windows.advance();
         assert!(windows.window().is_none());
+    }
+
+    #[test]
+    fn window_assembler_stays_correct_across_many_compactions() {
+        // Stereo, 40-frame windows, 7-frame hop, fed in uneven pieces for long
+        // enough that the dead audio in front of the head is dropped many times.
+        let (channels, window, hop) = (2usize, 40usize, 7usize);
+        let mut windows = WindowAssembler::new(channels, window, hop, 10_000);
+        let total_frames = 5_000usize;
+        let interleaved: Vec<f32> = (0..total_frames).flat_map(|f| [f as f32, -(f as f32)]).collect();
+
+        let mut fed = 0usize;
+        let mut index = 0usize;
+        let mut piece = 1usize;
+        while fed < interleaved.len() {
+            let end = (fed + piece * channels).min(interleaved.len());
+            windows.extend_from_slice(&interleaved[fed..end]);
+            fed = end;
+            piece = piece % 97 + 3;
+            while let Some(w) = windows.window() {
+                let start = index * hop;
+                assert_eq!(w.len(), window * channels);
+                assert_eq!(w[0], start as f32, "window {index} starts at the wrong frame");
+                assert_eq!(w[1], -(start as f32), "window {index} lost its channel order");
+                assert_eq!(w[w.len() - 2], (start + window - 1) as f32);
+                assert_eq!(windows.window_centre_frame(), start as f64 + window as f64 / 2.0);
+                windows.advance();
+                index += 1;
+            }
+        }
+        assert_eq!(index, (total_frames - window) / hop + 1);
+    }
+
+    #[test]
+    fn drain_ring_moves_every_sample_in_order_across_the_wrap_point() {
+        let (mut producer, mut consumer) = create_ring_buffer(10);
+        let mut windows = WindowAssembler::new(1, 4, 2, 100);
+        assert!(!drain_ring(&mut consumer, &mut windows), "an empty ring drains nothing");
+
+        let mut expected = Vec::new();
+        let mut next = 0.0f32;
+        for round in 0..20 {
+            // Different sizes each round so the writes straddle the end of the ring at different points.
+            let burst: Vec<f32> = (0..(3 + round % 6)).map(|_| { next += 1.0; next }).collect();
+            assert!(push_whole(&mut producer, &burst));
+            expected.extend_from_slice(&burst);
+            assert!(drain_ring(&mut consumer, &mut windows));
+            assert_eq!(consumer.slots(), 0);
+        }
+        let mut seen = Vec::new();
+        while let Some(w) = windows.window() {
+            seen.push(w[0]);
+            windows.advance();
+        }
+        let want: Vec<f32> = (0..seen.len()).map(|k| expected[k * 2]).collect();
+        assert_eq!(seen, want);
+        assert_eq!(seen.len(), (expected.len() - 4) / 2 + 1);
     }
 
     #[test]

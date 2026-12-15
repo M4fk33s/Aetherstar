@@ -16,6 +16,20 @@ export interface SustainHandle {
   set(noteY: number | null): void
 }
 
+/**
+ * The first time the spark lights, the browser has to rasterise its two blurred
+ * halos and build the layers for the core and the trailing sparks -- a long
+ * frame at the singer's first note, and only then. So it is lit once, at 1%
+ * opacity, during the lead-in, lane by lane. It is marked `data-warm`, which
+ * the stylesheet treats like `data-on` but which the lane never reads as "the
+ * singer is on a note".
+ */
+const WARM_UP_DELAY_MS = 800
+const WARM_UP_LANE_STAGGER_MS = 90
+const WARM_UP_HOLD_MS = 200
+const WARM_UP_LANES = 8
+let warmUpLaneCounter = 0
+
 interface LaneSustainFxProps {
   /** Filled in at mount with this layer's imperative handle. */
   handle: MutableRefObject<SustainHandle | null>
@@ -71,6 +85,8 @@ export function LaneSustainFx({ handle, color, x }: LaneSustainFxProps) {
       set(noteY) {
         if (noteY === lastRef.current) return
         lastRef.current = noteY
+        // The real spark replaces a warm-up still lit.
+        if (element.dataset.warm) delete element.dataset.warm
         if (noteY === null) {
           element.dataset.on = 'false'
           return
@@ -83,8 +99,22 @@ export function LaneSustainFx({ handle, color, x }: LaneSustainFxProps) {
       },
     }
 
+    const lane = warmUpLaneCounter % WARM_UP_LANES
+    warmUpLaneCounter += 1
+    let release: ReturnType<typeof setTimeout> | null = null
+    const warmTimer = setTimeout(() => {
+      // The singer got there first: the spark is already warm (and in use).
+      if (lastRef.current !== null) return
+      element.dataset.warm = 'true'
+      release = setTimeout(() => {
+        delete element.dataset.warm
+      }, WARM_UP_HOLD_MS)
+    }, WARM_UP_DELAY_MS + lane * WARM_UP_LANE_STAGGER_MS)
+
     const ref = handle
     return () => {
+      clearTimeout(warmTimer)
+      if (release !== null) clearTimeout(release)
       ref.current = null
       lastRef.current = null
     }

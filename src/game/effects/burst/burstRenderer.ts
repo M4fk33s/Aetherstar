@@ -2,8 +2,10 @@ import { useSyncExternalStore } from 'react'
 import { cancelFrame, frame } from 'framer-motion'
 import { isSongPaused } from '../../../stage/pause/pauseStore'
 import { createBurstParticles } from '../hitFx'
+import { GOLDEN_COLOR, TIER_COLOR } from '../../hud/tierColor'
 import {
   BURST_FLOATS,
+  GOLDEN_EMPHASIS,
   MAX_BURSTS,
   MAX_PARTICLES,
   burstLifetimeMs,
@@ -189,6 +191,12 @@ const RECT_STALE_MS = 4000
 const MAX_FRAME_DT_MS = 64
 /** Backing-store resolution cap. Sparks are soft, so a 4K display does not need 4K of them. */
 const MAX_PIXEL_RATIO = 1.5
+/**
+ * How long after the layer comes up it is exercised once (see `warm` below):
+ * late enough that the stage's own mount work -- the video, the lanes -- is
+ * done, early enough that it is over long before the first note of any song.
+ */
+const WARM_UP_DELAY_MS = 350
 
 interface GpuResources {
   program: WebGLProgram
@@ -303,6 +311,7 @@ export function mountBurstRenderer(canvas: HTMLCanvasElement): () => void {
   let lastWallMs = 0
   let framesSinceRectRead = 0
   let running = false
+  let warmTimer: ReturnType<typeof setTimeout> | null = null
 
   const readCanvasRect = (now: number) => {
     const rect = canvas.getBoundingClientRect()
@@ -378,6 +387,64 @@ export function mountBurstRenderer(canvas: HTMLCanvasElement): () => void {
     gl.bindVertexArray(null)
   }
 
+  /**
+   * Pays the first-hit costs up front, while nobody is watching.
+   *
+   * WebGL defers real work to the first draw: on Windows the browser's GL
+   * layer (ANGLE) translates and compiles the shaders then, not at
+   * `linkProgram`, and the canvas's backing store and compositor layer are
+   * only created once something is drawn into it. Left alone, all of that
+   * lands on the frame of the singer's first hit -- the one that measured as a
+   * 70-130 ms frame in the first seconds of a song and never again. So the
+   * pipeline is run once now: one full golden burst (every code path of the
+   * shader), then cleared in the same task so nothing is ever presented. The
+   * colours the burst will use are parsed here too, which creates the 2D
+   * canvas `parseCssColor` needs the first time it sees an `oklch()` value.
+   *
+   * Best effort, and a no-op once a real burst has been spawned.
+   */
+  const warm = () => {
+    warmTimer = null
+    if (!resources || running || count > 0) return
+    try {
+      Object.values(TIER_COLOR).forEach(parseCssColor)
+      parseCssColor(GOLDEN_COLOR)
+
+      const record = new Float32Array(BURST_FLOATS)
+      packBurst(record, 0, {
+        originX: cssWidth / 2,
+        originY: cssHeight / 2,
+        startMs: 0,
+        durationMs: 600,
+        hit: [1, 1, 1],
+        spark: [1, 1, 1],
+        bloomPx: 48,
+        emphasis: GOLDEN_EMPHASIS,
+        golden: true,
+        particleCount: MAX_PARTICLES,
+        clip: [0, 0, cssWidth, cssHeight],
+      })
+      gl.viewport(0, 0, canvas.width, canvas.height)
+      gl.clearColor(0, 0, 0, 0)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.useProgram(resources.program)
+      gl.bindVertexArray(resources.vao)
+      gl.bindBuffer(gl.ARRAY_BUFFER, resources.buffer)
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, record, 0, BURST_FLOATS)
+      gl.uniform1f(resources.uTime, 150)
+      gl.uniform2f(resources.uCanvas, cssWidth, cssHeight)
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, VERTICES_PER_BURST, 1)
+      gl.bindVertexArray(null)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      // The buffer now holds the warm-up record, not the live bursts.
+      uploadPending = true
+    } catch {
+      // Nothing here is needed for correctness; the first real hit just pays for itself.
+    }
+  }
+
   const startLoop = () => {
     if (running) return
     running = true
@@ -438,6 +505,8 @@ export function mountBurstRenderer(canvas: HTMLCanvasElement): () => void {
       resize()
       activeSpawn = spawn
       setStatus('ready')
+      if (warmTimer !== null) clearTimeout(warmTimer)
+      warmTimer = setTimeout(warm, WARM_UP_DELAY_MS)
       return true
     } catch (error) {
       console.warn('[burst] GPU burst layer unavailable, using DOM bursts:', error)
@@ -451,6 +520,8 @@ export function mountBurstRenderer(canvas: HTMLCanvasElement): () => void {
   const onContextLost = (event: Event) => {
     event.preventDefault()
     stopLoop()
+    if (warmTimer !== null) clearTimeout(warmTimer)
+    warmTimer = null
     count = 0
     resources = null
     activeSpawn = null
@@ -473,6 +544,8 @@ export function mountBurstRenderer(canvas: HTMLCanvasElement): () => void {
 
   return () => {
     stopLoop()
+    if (warmTimer !== null) clearTimeout(warmTimer)
+    warmTimer = null
     observer?.disconnect()
     window.removeEventListener('resize', markRectsDirty)
     canvas.removeEventListener('webglcontextlost', onContextLost)

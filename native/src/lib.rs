@@ -25,7 +25,8 @@ use pitch::PitchDetector;
 use registry::ChannelRegistry;
 use rtrb::Consumer;
 use worker::{
-    create_mark_ring, create_ring_buffer, now_epoch_ms, pack_batch, pitch_ring_capacity, push_whole, CaptureClock,
+    create_mark_ring, create_ring_buffer, drain_ring, now_epoch_ms, pack_batch, pitch_ring_capacity, push_whole,
+    CaptureClock,
     CaptureMark, FrameBatcher, TimedPitch, WindowAssembler, MARK_RING_CAPACITY,
 };
 
@@ -448,12 +449,7 @@ impl AudioBridge {
                 while let Ok(mark) = mark_consumer.pop() {
                     clock.observe(mark);
                 }
-                let mut drained_any = false;
-                while let Ok(sample) = consumer.pop() {
-                    windows.push(sample);
-                    drained_any = true;
-                }
-                if !drained_any {
+                if !drain_ring(&mut consumer, &mut windows) {
                     // Every complete window was analysed on the previous pass,
                     // so an empty ring really does mean there is nothing to do.
                     std::thread::sleep(CONSUMER_IDLE_SLEEP);
@@ -481,14 +477,24 @@ impl AudioBridge {
                     last_t_ms = t_ms;
                     let mut subs = lock_recovering(&thread_subscriptions);
                     for (&idx, sub) in subs.iter_mut() {
-                        capture::extract_channel(window, channel_count, idx as usize, &mut lane);
-                        if lane.is_empty() {
+                        // A mono device's window already is the channel: analyse
+                        // it in place instead of copying it sample by sample.
+                        let samples: &[f32] = if channel_count == 1 {
+                            if idx != 0 {
+                                continue;
+                            }
+                            window
+                        } else {
+                            capture::extract_channel(window, channel_count, idx as usize, &mut lane);
+                            &lane
+                        };
+                        if samples.is_empty() {
                             // A stale channel index -- a device reconfigured to
                             // fewer channels -- degrades to silence for that
                             // subscriber rather than taking the capture down.
                             continue;
                         }
-                        let result = sub.detector.analyze(&lane, input_rate);
+                        let result = sub.detector.analyze(samples, input_rate);
                         // Every analysed window emits a frame, pitched or not: the
                         // input-level meters have to keep reading while a mic is
                         // silent, and a frame that stops arriving is how the

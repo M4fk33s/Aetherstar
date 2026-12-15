@@ -39,6 +39,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The start-of-song warm-up now also covers the line verdicts ("Perfect!", "Great!", ...) and the
+  score cards (each is nudged once by half a pixel and put back exactly), and it runs for players
+  with reduced motion too -- the static hit word they get is warmed the same way. Players on slower
+  hardware are the likeliest to have reduced motion on, and the most likely to feel a first-time
+  paint.
+- A performance recording now says where its slowest long frames spent their time: before rendering
+  (scripts, timers), in style and layout, in rendering, and which scripts ran longest (file and
+  function names only). It appears as `longFrameDetails` in the copied report.
+- The first note of a song no longer causes a long frame. The first time the browser paints a hit
+  burst, the golden spark under a note you are landing, or the tier words, it has to compile GPU
+  programs and build layers, and that used to happen on the singer's first note. These effects are
+  now drawn once, invisibly, during the lead-in (the GPU burst layer once, each lane's hit words
+  and spark one lane at a time), so the first real hit costs the same as the hundredth.
+- Pitch analysis does less work per frame without changing what it reports: the detector only
+  computes the difference function as far as it needs to (a high note stops after a fraction of the
+  lags), reuses its buffers between frames, and the capture thread reads the audio ring in bulk
+  and no longer shifts its window buffer on every hop. Pitch and confidence are bit-for-bit what
+  they were. In the renderer, a batch of pitch frames no longer allocates temporary arrays or
+  the list of evicted samples.
 - Pitch detection is about four times faster per frame in a benchmark of the algorithm (a C port
   of the detector, since the Rust build was not available): the sums in the hot loops no longer
   wait on each other. The result is the same to well under a thousandth of a cent.
