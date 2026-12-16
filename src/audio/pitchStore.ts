@@ -5,6 +5,7 @@ import type { PitchSample } from '../contracts/types'
 import * as api from './api'
 import { deviceIdOfCaptureKey } from '../multiplayer/captureKey'
 import type { AudioDevice, DeviceCaptureState, MicPermissionStatus } from './types'
+import { perfMark } from '../perf/perfMarks'
 
 /**
  * Below this detector confidence a frame is treated as unvoiced.
@@ -130,6 +131,9 @@ function createCaptureStream(): CaptureStream {
     level: 0,
   }
 }
+
+/** A pitched frame this long after the previous one is the start of a new sung note, for the performance timeline. */
+const PITCH_ONSET_GAP_MS = 400
 
 /**
  * Trim `target` in place to MAX_CAPTURE_SAMPLES by dropping its oldest entries; returns how many were evicted.
@@ -452,6 +456,8 @@ export const usePitchStore = create<PitchStoreState>((set, get) => ({
         }
       }
       if (latestPitched) {
+        // The first pitched frame after a silence: where a note starts being sung.
+        if (now - stream.latestAt > PITCH_ONSET_GAP_MS) perfMark('pitch:onset')
         stream.dropped += trimToCap(stream.samples)
         stream.latest = latestPitched
         stream.latestAt = now

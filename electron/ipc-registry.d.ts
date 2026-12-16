@@ -80,4 +80,10 @@ export const IPC_CHANNELS: {
   I18N_OPEN_LANGUAGES_FOLDER: IpcChannelDef
   I18N_LANGUAGES_CHANGED: IpcChannelDef
   I18N_SET_ACTIVE_LANGUAGE: IpcChannelDef
+
+  TRACE_START: IpcChannelDef
+  TRACE_STOP: IpcChannelDef
+  TRACE_STATUS: IpcChannelDef
+  TRACE_MARKER: IpcChannelDef
+  TRACE_STOPPED: IpcChannelDef
 }

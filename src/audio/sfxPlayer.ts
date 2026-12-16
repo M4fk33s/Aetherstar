@@ -1,6 +1,7 @@
 import { SFX_URLS } from './sfxAssets'
 import { ensureAudioContextRunning, getSharedAudioContext, type AudioContextLike, type GainNodeLike } from './webAudioApi'
 import type { SfxHandle, SfxName, SfxPlayer } from './sfxContract'
+import { perfMark } from '../perf/perfMarks'
 
 /**
  * The real player narrows `SfxPlayer.play` to always return a handle. The wider
@@ -165,6 +166,7 @@ export function createSfxPlayer(
   }
 
   function start(name: SfxName, buffer: AudioBuffer, handle: VoiceHandle): void {
+    perfMark(`sfx:${name}`)
     const audioContext = getContext()
     if (!audioContext || handle.stopped) return
 

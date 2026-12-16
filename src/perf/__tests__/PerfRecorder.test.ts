@@ -261,6 +261,79 @@ describe('PerfRecorder', () => {
       ])
     })
 
+    it('lists what the app marked around each slow frame, and the timeline itself', () => {
+      const world = fakeWorld()
+      const marks: Array<{ t: number; name: string }> = []
+      let marking = false
+      world.env.marks = {
+        enable: (on) => {
+          marking = on
+          if (on) marks.length = 0
+        },
+        read: () => marks.slice(),
+      }
+      const recorder = new PerfRecorder(world.env)
+      recorder.start()
+      expect(marking).toBe(true)
+      const started = world.env.now()
+
+      marks.push({ t: started + 1000, name: 'early' }) // far outside any slow frame
+      marks.push({ t: started + 1700, name: 'pitch:onset' }) // 300 ms before the frame
+      marks.push({ t: started + 2040, name: 'hit:epic' }) // during it
+      marks.push({ t: started + 2200, name: 'late' }) // after it ended
+      world.emit('long-animation-frame', [{ duration: 100, startTime: started + 2000, renderStart: started + 2090 }])
+      const report = recorder.stop()!
+
+      expect(marking).toBe(false)
+      expect(report.longFrameDetails![0].events).toEqual(['pitch:onset -300ms', 'hit:epic +40ms'])
+      expect(report.marks).toEqual([
+        { atMs: 1000, name: 'early' },
+        { atMs: 1700, name: 'pitch:onset' },
+        { atMs: 2040, name: 'hit:epic' },
+        { atMs: 2200, name: 'late' },
+      ])
+    })
+
+    it('has no marks and no events when the app gives none', () => {
+      const world = fakeWorld()
+      const recorder = new PerfRecorder(world.env)
+      recorder.start()
+      world.emit('long-animation-frame', [{ duration: 90, startTime: world.env.now() + 10 }])
+      const report = recorder.stop()!
+      expect(report.marks).toBeUndefined()
+      expect(report.longFrameDetails![0].events).toEqual([])
+    })
+
+    it('reports every frame of 50 ms or more, with when it began and ended, so a trace can mark it', () => {
+      const world = fakeWorld()
+      const severe: Array<{ startMs: number; endMs: number; epochMs: number }> = []
+      world.env.onSevereFrame = (frame) => severe.push(frame)
+      const recorder = new PerfRecorder(world.env)
+      recorder.start()
+      world.frame(16.7) // the first frame has nothing before it
+      world.frame(16.7)
+      world.frame(49.9) // just under
+      world.frame(50) // exactly at the limit
+      world.frame(83.3)
+      world.frame(16.7)
+      recorder.stop()
+
+      expect(severe).toHaveLength(2)
+      expect(severe[1].endMs - severe[1].startMs).toBeCloseTo(83.3, 5)
+      // Wall-clock time of the frame's end, from the recorder's own clock.
+      expect(severe[1].epochMs).toBe(1_700_000_000_000 + severe[1].endMs)
+      expect(severe[0].endMs - severe[0].startMs).toBe(50)
+    })
+
+    it('does nothing about slow frames when nobody listens', () => {
+      const world = fakeWorld()
+      const recorder = new PerfRecorder(world.env)
+      recorder.start()
+      world.frame(16)
+      world.frame(120)
+      expect(recorder.stop()!.frames.over100Ms).toBe(1)
+    })
+
     it('leaves the detail out when the browser gives none', () => {
       const world = fakeWorld()
       const recorder = new PerfRecorder(world.env)

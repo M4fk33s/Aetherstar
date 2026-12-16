@@ -180,6 +180,66 @@ export interface ElectronApi {
     /** Fire-and-forget: the language now on screen, so the main process's native dialogs match it. */
     setActiveLanguage?: (code: string) => void
   }
+  /**
+   * Opt-in Chromium trace recording (Ctrl+Shift+F10; src/perf/traceClient.ts,
+   * electron/diagnostics/trace-recorder.cjs). Optional: absent in tests and in
+   * any host without it, where the hotkey simply does nothing.
+   */
+  trace?: {
+    start: (context?: Record<string, unknown>) => Promise<TraceStartResult>
+    stop: (context?: Record<string, unknown>) => Promise<TraceStopResult>
+    status: () => Promise<TraceStatus>
+    /** Fire-and-forget: a slow frame the page saw, so it can be found in the trace. */
+    mark: (marker: TraceMarker) => void
+    /** The recorder stopped by itself (its time limit). @returns unsubscribe */
+    onStopped: (callback: (result: TraceStopResult) => void) => () => void
+  }
+}
+
+/** What a finished trace is, as the main process reports it. */
+export interface TraceResult {
+  id: string
+  /** The trace itself (Chrome JSON format; open it in https://ui.perfetto.dev). */
+  file: string
+  /** The sidecar with when it ran, the settings, and the slow frames the page saw; null if it could not be written. */
+  metaFile: string | null
+  dir: string
+  sizeBytes: number
+  startedAtEpochMs: number
+  stoppedAtEpochMs: number
+  durationMs: number
+  preset: string
+  bufferKb: number
+  categories: string[]
+  categoriesDropped: string[]
+  markers: number
+  stopReason: string
+}
+
+export type TraceStartResult =
+  | { ok: true; status: TraceStatus; droppedCategories: string[] }
+  | { ok: false; reason: string; message: string }
+
+export type TraceStopResult = { ok: true; result: TraceResult } | { ok: false; reason: string; message: string }
+
+export interface TraceStatus {
+  state: 'idle' | 'starting' | 'recording' | 'stopping'
+  id: string | null
+  preset?: string
+  bufferKb?: number
+  maxDurationMs?: number
+  startedAtEpochMs?: number | null
+  elapsedMs?: number
+  dir: string
+  last: TraceResult | null
+}
+
+export interface TraceMarker {
+  kind: string
+  /** Wall-clock time the thing happened. */
+  epochMs: number
+  /** How long it took, when that is the point (a slow frame). */
+  ms?: number
 }
 
 declare global {

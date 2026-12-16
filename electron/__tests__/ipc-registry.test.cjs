@@ -69,6 +69,11 @@ describe('IPC_CHANNELS registry', () => {
       'I18N_OPEN_LANGUAGES_FOLDER',
       'I18N_LANGUAGES_CHANGED',
       'I18N_SET_ACTIVE_LANGUAGE',
+      'TRACE_START',
+      'TRACE_STOP',
+      'TRACE_STATUS',
+      'TRACE_MARKER',
+      'TRACE_STOPPED',
     ]
     for (const key of expectedKeys) {
       expect(IPC_CHANNELS[key]).toBeDefined()
@@ -408,6 +413,28 @@ describe('preload.cjs <-> registry consistency', () => {
     expect(onMock.calls[0][0]).toBe(IPC_CHANNELS.I18N_LANGUAGES_CHANGED.channel)
     onMock.calls[0][1]({}, 'ignored payload')
     expect(heard).toEqual(['changed'])
+  })
+
+  it('invokes trace.start/stop/status via the registry channel values, passing the page context through', async () => {
+    await exposedApi.trace.start({ scene: 'session-play' })
+    await exposedApi.trace.stop({ scene: 'session-play' })
+    await exposedApi.trace.status()
+    expect(invokeMock.calls[0]).toEqual([IPC_CHANNELS.TRACE_START.channel, { scene: 'session-play' }])
+    expect(invokeMock.calls[1]).toEqual([IPC_CHANNELS.TRACE_STOP.channel, { scene: 'session-play' }])
+    expect(invokeMock.calls[2]).toEqual([IPC_CHANNELS.TRACE_STATUS.channel])
+  })
+
+  it('sends trace markers fire-and-forget, and subscribes to the automatic stop via the registry channel values', () => {
+    exposedApi.trace.mark({ kind: 'severe-frame', epochMs: 1, ms: 80 })
+    expect(IPC_CHANNELS.TRACE_MARKER.direction).toBe('send')
+    expect(sendMock.calls).toEqual([[IPC_CHANNELS.TRACE_MARKER.channel, { kind: 'severe-frame', epochMs: 1, ms: 80 }]])
+
+    const heard = []
+    const unsubscribe = exposedApi.trace.onStopped((result) => heard.push(result))
+    expect(onMock.calls[0][0]).toBe(IPC_CHANNELS.TRACE_STOPPED.channel)
+    onMock.calls[0][1]({}, { ok: true })
+    expect(heard).toEqual([{ ok: true }])
+    expect(typeof unsubscribe).toBe('function')
   })
 
   it('getWindowRole() defaults to "main" when no location is available (this Node test harness, and any real main-window load)', () => {

@@ -1,6 +1,8 @@
 import { summarizeFrameTimes, type FrameSummary } from './frameStats'
 import { analyzeHeap, type HeapPoint, type HeapSummary } from './heapAnalysis'
 import { readHeapSampleMb } from './heapSample'
+import { readPerfMarks, setPerfMarksRecording } from './perfMarks'
+import { markSevereFrame, SEVERE_FRAME_MS, type SevereFrame } from './traceClient'
 
 /**
  * Records what a stretch of play felt like, in numbers: the distribution of
@@ -69,7 +71,33 @@ export interface LongFrameDetail {
   styleAndLayoutMs: number
   /** The longest scripts in the frame. Names only: no paths, no URLs. */
   scripts: Array<{ invoker: string; source: string; fn: string; ms: number; forcedLayoutMs: number }>
+  /**
+   * What the app marked (see perfMarks.ts) from 500 ms before the frame started until it ended,
+   * as `name +offset`, the offset in ms from the frame's start (negative: before it).
+   */
+  events: string[]
 }
+
+/** Where the Chromium trace that ran alongside this recording is, so the two can be read together. */
+export interface TraceLink {
+  id: string
+  /** True when the trace was still recording when this report was made (so `file` is not known yet). */
+  active: boolean
+  preset?: string
+  startedAtEpochMs: number
+  stoppedAtEpochMs?: number
+  file?: string
+  sizeBytes?: number
+}
+
+/** A mark the app dropped during the recording, ms after it started. */
+export interface ReportMark {
+  atMs: number
+  name: string
+}
+
+const EVENT_LOOKBACK_MS = 500
+const MAX_REPORT_MARKS = 200
 
 const LONG_FRAME_DETAILS_KEPT = 5
 const LONG_FRAME_SCRIPTS_KEPT = 3
@@ -109,6 +137,10 @@ export interface PerfReport {
    * style and layout, rendering). Present only when the browser reports that detail.
    */
   longFrameDetails?: LongFrameDetail[]
+  /** The app's own timeline during the recording (pitch onsets, hits, verdicts, sounds); the last few hundred. */
+  marks?: ReportMark[]
+  /** The Chromium trace recorded alongside (Ctrl+Shift+F10), when there was one: where it is and when it ran. */
+  trace?: TraceLink
   heap: HeapSummary | null
   video: VideoSummary[]
   environment: Record<string, unknown>
@@ -127,6 +159,10 @@ export interface RecorderEnv {
   observe: (entryType: string, callback: (entries: DurationEntry[]) => void) => (() => void) | null
   videos: () => VideoLike[]
   environment: () => Record<string, unknown>
+  /** The app's timeline marks: switched on for a recording, read when it ends. Absent: no marks. */
+  marks?: { enable: (on: boolean) => void; read: () => Array<{ t: number; name: string }> }
+  /** A frame took SEVERE_FRAME_MS or more: lets a Chromium trace running alongside mark it (see traceClient.ts). */
+  onSevereFrame?: (frame: SevereFrame) => void
 }
 
 interface PerformanceWithMemory extends Performance {
@@ -154,6 +190,8 @@ export function createLiveRecorderEnv(extra: () => Record<string, unknown> = () 
       }
     },
     videos: () => Array.from(document.querySelectorAll('video')),
+    marks: { enable: setPerfMarksRecording, read: readPerfMarks },
+    onSevereFrame: markSevereFrame,
     environment: () => {
       const nav = navigator as Navigator & { deviceMemory?: number }
       return {
@@ -201,7 +239,7 @@ export class PerfRecorder {
   private heapTimer: unknown = null
   private longTasks: (DurationSummary & { blockingMs: number }) | null = null
   private animationFrames: (DurationSummary & { blockingMs: number }) | null = null
-  private longFrameDetails: LongFrameDetail[] = []
+  private longFrames: Array<{ detail: LongFrameDetail; start: number; end: number }> = []
   private stopObservers: Array<() => void> = []
   private videoBaseline = new Map<VideoLike, VideoQualityLike>()
 
@@ -225,8 +263,16 @@ export class PerfRecorder {
   private readonly onFrame = (timestamp: number): void => {
     if (!this.recording) return
     if (this.lastTimestamp >= 0) {
-      if (this.count < this.frames.length) this.frames[this.count++] = timestamp - this.lastTimestamp
+      const frameMs = timestamp - this.lastTimestamp
+      if (this.count < this.frames.length) this.frames[this.count++] = frameMs
       else this.truncated = true
+      if (frameMs >= SEVERE_FRAME_MS && this.env.onSevereFrame) {
+        this.env.onSevereFrame({
+          startMs: this.lastTimestamp,
+          endMs: timestamp,
+          epochMs: this.env.epochMs() - (this.env.now() - timestamp),
+        })
+      }
     }
     this.lastTimestamp = timestamp
     this.frameHandle = this.env.requestFrame(this.onFrame)
@@ -248,16 +294,36 @@ export class PerfRecorder {
         ms: round1(script.duration),
         forcedLayoutMs: round1(script.forcedStyleAndLayoutDuration ?? 0),
       }))
-    this.longFrameDetails.push({
-      atMs: round1(entry.startTime - this.startedAtNow),
-      durationMs: round1(entry.duration),
-      beforeRenderMs: renderStart === null ? round1(entry.duration) : round1(renderStart - entry.startTime),
-      renderMs: renderStart === null ? 0 : round1(end - renderStart),
-      styleAndLayoutMs: styleStart === null ? 0 : round1(end - styleStart),
-      scripts,
+    this.longFrames.push({
+      start: entry.startTime,
+      end,
+      detail: {
+        atMs: round1(entry.startTime - this.startedAtNow),
+        durationMs: round1(entry.duration),
+        beforeRenderMs: renderStart === null ? round1(entry.duration) : round1(renderStart - entry.startTime),
+        renderMs: renderStart === null ? 0 : round1(end - renderStart),
+        styleAndLayoutMs: styleStart === null ? 0 : round1(end - styleStart),
+        scripts,
+        events: [],
+      },
     })
-    this.longFrameDetails.sort((a, b) => b.durationMs - a.durationMs)
-    if (this.longFrameDetails.length > LONG_FRAME_DETAILS_KEPT) this.longFrameDetails.length = LONG_FRAME_DETAILS_KEPT
+    this.longFrames.sort((a, b) => b.detail.durationMs - a.detail.durationMs)
+    if (this.longFrames.length > LONG_FRAME_DETAILS_KEPT) this.longFrames.length = LONG_FRAME_DETAILS_KEPT
+  }
+
+  /** The frame's detail, with the app's marks from just before it until it ended. */
+  private withEvents(
+    frame: { detail: LongFrameDetail; start: number; end: number },
+    marks: Array<{ t: number; name: string }>,
+  ): LongFrameDetail {
+    const events = marks
+      .filter((mark) => mark.t >= frame.start - EVENT_LOOKBACK_MS && mark.t <= frame.end)
+      .map((mark) => `${mark.name} ${mark.t >= frame.start ? '+' : ''}${Math.round(mark.t - frame.start)}ms`)
+    return { ...frame.detail, events }
+  }
+
+  private reportMarks(marks: Array<{ t: number; name: string }>): ReportMark[] {
+    return marks.slice(-MAX_REPORT_MARKS).map((mark) => ({ atMs: round1(mark.t - this.startedAtNow), name: mark.name }))
   }
 
   private sampleHeap(): void {
@@ -276,7 +342,8 @@ export class PerfRecorder {
     this.heapPoints = []
     this.longTasks = null
     this.animationFrames = null
-    this.longFrameDetails = []
+    this.longFrames = []
+    this.env.marks?.enable(true)
     this.startedAtNow = this.env.now()
     this.startedAtEpochMs = this.env.epochMs()
 
@@ -329,6 +396,8 @@ export class PerfRecorder {
     this.heapTimer = null
     for (const stopObserving of this.stopObservers) stopObserving()
     this.stopObservers = []
+    const marks = this.env.marks?.read() ?? []
+    this.env.marks?.enable(false)
 
     const endedAtNow = this.env.now()
     const video: VideoSummary[] = []
@@ -362,7 +431,8 @@ export class PerfRecorder {
       frames: summarizeFrameTimes(this.frames.subarray(0, this.count)),
       longTasks: longTasks ? { count: longTasks.count, totalMs: longTasks.totalMs, maxMs: longTasks.maxMs } : null,
       longAnimationFrames: animationFrames,
-      ...(this.longFrameDetails.length > 0 ? { longFrameDetails: this.longFrameDetails } : {}),
+      ...(this.longFrames.length > 0 ? { longFrameDetails: this.longFrames.map((frame) => this.withEvents(frame, marks)) } : {}),
+      ...(marks.length > 0 ? { marks: this.reportMarks(marks) } : {}),
       heap: analyzeHeap(this.heapPoints),
       video,
       environment: this.env.environment(),

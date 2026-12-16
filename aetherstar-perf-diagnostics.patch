@@ -1,0 +1,639 @@
+diff -ruN a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md	2026-12-15 12:08:44.800446723 +0000
++++ b/CHANGELOG.md	2026-12-15 12:12:53.944839051 +0000
+@@ -39,6 +39,14 @@
+ 
+ ### Changed
+ 
++- The performance log's GPU report (`--perf-log`) is now taken 15 seconds after launch instead of at
++  launch. Asked at launch, the GPU process has not finished starting and every feature reads
++  "disabled_software", which looks like a machine with no GPU acceleration but is just an early
++  snapshot.
++- A performance recording (Ctrl+Shift+F9) now also reports whether the hit bursts are on the GPU or on
++  the CSS fallback and what WebGL really is (`burstLayer`, `webgl`), and carries a timeline of what the
++  app was doing (`marks`: pitched note starts, hits, line verdicts, sounds). Each slow frame in
++  `longFrameDetails` lists the marks from 500 ms before it until it ended.
+ - The start-of-song warm-up now also covers the line verdicts ("Perfect!", "Great!", ...) and the
+   score cards (each is nudged once by half a pixel and put back exactly), and it runs for players
+   with reduced motion too -- the static hit word they get is warmed the same way. Players on slower
+diff -ruN a/electron/diagnostics/__tests__/perf-log.test.cjs b/electron/diagnostics/__tests__/perf-log.test.cjs
+--- a/electron/diagnostics/__tests__/perf-log.test.cjs	2026-12-15 12:08:45.203303239 +0000
++++ b/electron/diagnostics/__tests__/perf-log.test.cjs	2026-12-15 12:12:53.951522591 +0000
+@@ -242,7 +242,7 @@
+   it('writes the GPU report alongside', async () => {
+     const dir = tempDir()
+     const clock = fakeClock()
+-    const log = startPerfLog({ app: fakeApp(), screen, dir, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, log: quiet })
++    const log = startPerfLog({ app: fakeApp(), screen, dir, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, gpuDelayMs: 0, log: quiet })
+ 
+     await new Promise((resolve) => setImmediate(resolve))
+     log.stop()
+@@ -251,6 +251,60 @@
+     expect(report.featureStatus.video_decode).toBe('enabled')
+   })
+ 
++  describe('the GPU report is taken once the GPU process is up, not at launch', () => {
++    /** Two timers, because the sampler and the GPU report each have their own. */
++    function twoTimers() {
++      const queue = []
++      return {
++        setTimer: (fn, ms) => {
++          const handle = { fn, ms, cancelled: false, unref() {} }
++          queue.push(handle)
++          return handle
++        },
++        clearTimer: (handle) => {
++          if (handle) handle.cancelled = true
++        },
++        fireGpu() {
++          const handle = queue.find((entry) => entry.ms === 15_000 && !entry.cancelled)
++          if (handle) handle.fn()
++          return Boolean(handle)
++        },
++      }
++    }
++
++    it('does not ask at launch, and asks for the complete info when it does', async () => {
++      const dir = tempDir()
++      const timers = twoTimers()
++      const asked = []
++      const app = { ...fakeApp(), getGPUInfo: async (kind) => (asked.push(kind), { kind }) }
++      const log = startPerfLog({ app, screen, dir, now: () => 1_700_000_000_000, setTimer: timers.setTimer, clearTimer: timers.clearTimer, log: quiet })
++
++      await new Promise((resolve) => setImmediate(resolve))
++      expect(asked).toEqual([])
++      expect(fs.existsSync(log.files.gpu)).toBe(false)
++
++      expect(timers.fireGpu()).toBe(true)
++      await new Promise((resolve) => setImmediate(resolve))
++      log.stop()
++
++      expect(asked).toEqual(['complete'])
++      const report = JSON.parse(fs.readFileSync(log.files.gpu, 'utf8'))
++      expect(report.gpuInfo).toEqual({ kind: 'complete' })
++      expect(report.takenAfterMs).toBe(0)
++    })
++
++    it('never writes it if the log was stopped first', async () => {
++      const dir = tempDir()
++      const timers = twoTimers()
++      const log = startPerfLog({ app: fakeApp(), screen, dir, now: () => 1_700_000_000_000, setTimer: timers.setTimer, clearTimer: timers.clearTimer, log: quiet })
++      log.stop()
++
++      expect(timers.fireGpu()).toBe(false)
++      await new Promise((resolve) => setImmediate(resolve))
++      expect(fs.existsSync(log.files.gpu)).toBe(false)
++    })
++  })
++
+   it('turns itself off, rather than throwing, if it cannot write', () => {
+     const clock = fakeClock()
+     const errors = []
+diff -ruN a/electron/diagnostics/perf-log.cjs b/electron/diagnostics/perf-log.cjs
+--- a/electron/diagnostics/perf-log.cjs	2026-12-15 12:08:45.203320029 +0000
++++ b/electron/diagnostics/perf-log.cjs	2026-12-15 12:12:53.951545851 +0000
+@@ -17,6 +17,8 @@
+ // Writes, to <userData>/perf/:
+ //   <stamp>-processes.csv   one row a second: CPU % and memory per process type
+ //   <stamp>-gpu.json        GPU feature status, GPU info, displays, versions
++//                           (taken GPU_REPORT_DELAY_MS after start: asked at launch, the GPU
++//                           process has not initialised yet and everything reads as "disabled")
+ 'use strict'
+ 
+ const fs = require('node:fs')
+@@ -25,6 +27,16 @@
+ const ENV_FLAG = 'AETHERSTAR_PERF_LOG'
+ const ARG_FLAG = '--perf-log'
+ const DEFAULT_INTERVAL_MS = 1000
++/**
++ * How long after launch the GPU report is taken.
++ *
++ * At launch the GPU process has not finished initialising, and Electron answers
++ * from what it knows so far: every feature "disabled_software", no GL, no ANGLE,
++ * `initializationTime: 0`. That reads exactly like a machine with no GPU
++ * acceleration and is simply an early snapshot. By the time the first window is
++ * up and a song is loading, the answer is the real one.
++ */
++const GPU_REPORT_DELAY_MS = 15_000
+ 
+ /** Whether this launch asked for the log. */
+ function perfLogRequested(argv = process.argv, env = process.env) {
+@@ -94,7 +106,7 @@
+     report.featureStatusError = String(error && error.message ? error.message : error)
+   }
+   try {
+-    report.gpuInfo = await app.getGPUInfo('basic')
++    report.gpuInfo = await app.getGPUInfo('complete')
+   } catch (error) {
+     report.gpuInfoError = String(error && error.message ? error.message : error)
+   }
+@@ -128,6 +140,7 @@
+   fsImpl = fs,
+   setTimer = setTimeout,
+   clearTimer = clearTimeout,
++  gpuDelayMs = GPU_REPORT_DELAY_MS,
+   log = console,
+ }) {
+   const base = path.join(dir, stamp(now()))
+@@ -144,10 +157,25 @@
+     return { stop() {}, files }
+   }
+ 
+-  // One slow GPU query must not delay the first samples, so it runs on its own.
+-  collectGpuReport({ app, screen })
+-    .then((report) => fsImpl.writeFileSync(files.gpu, JSON.stringify(report, null, 2)))
+-    .catch((error) => log.error('[perf-log] could not write the GPU report:', error))
++  // One slow GPU query must not delay the first samples, so it runs on its own,
++  // and late enough that the GPU process has actually started (see GPU_REPORT_DELAY_MS).
++  let gpuTimer = null
++  const writeGpuReport = () => {
++    gpuTimer = null
++    if (stopped) return
++    collectGpuReport({ app, screen })
++      .then((report) => {
++        report.takenAfterMs = now() - startedAt
++        fsImpl.writeFileSync(files.gpu, JSON.stringify(report, null, 2))
++      })
++      .catch((error) => log.error('[perf-log] could not write the GPU report:', error))
++  }
++  if (gpuDelayMs > 0) {
++    gpuTimer = setTimer(writeGpuReport, gpuDelayMs)
++    if (gpuTimer && typeof gpuTimer.unref === 'function') gpuTimer.unref()
++  } else {
++    writeGpuReport()
++  }
+ 
+   const sample = () => {
+     if (stopped) return
+@@ -178,11 +206,14 @@
+       stopped = true
+       if (timer !== null) clearTimer(timer)
+       timer = null
++      if (gpuTimer !== null) clearTimer(gpuTimer)
++      gpuTimer = null
+     },
+   }
+ }
+ 
+ module.exports = {
++  GPU_REPORT_DELAY_MS,
+   ENV_FLAG,
+   ARG_FLAG,
+   COLUMNS,
+diff -ruN a/src/audio/pitchStore.ts b/src/audio/pitchStore.ts
+--- a/src/audio/pitchStore.ts	2026-12-15 12:08:45.482168240 +0000
++++ b/src/audio/pitchStore.ts	2026-12-15 12:12:53.957221079 +0000
+@@ -5,6 +5,7 @@
+ import * as api from './api'
+ import { deviceIdOfCaptureKey } from '../multiplayer/captureKey'
+ import type { AudioDevice, DeviceCaptureState, MicPermissionStatus } from './types'
++import { perfMark } from '../perf/perfMarks'
+ 
+ /**
+  * Below this detector confidence a frame is treated as unvoiced.
+@@ -131,6 +132,9 @@
+   }
+ }
+ 
++/** A pitched frame this long after the previous one is the start of a new sung note, for the performance timeline. */
++const PITCH_ONSET_GAP_MS = 400
++
+ /**
+  * Trim `target` in place to MAX_CAPTURE_SAMPLES by dropping its oldest entries; returns how many were evicted.
+  *
+@@ -452,6 +456,8 @@
+         }
+       }
+       if (latestPitched) {
++        // The first pitched frame after a silence: where a note starts being sung.
++        if (now - stream.latestAt > PITCH_ONSET_GAP_MS) perfMark('pitch:onset')
+         stream.dropped += trimToCap(stream.samples)
+         stream.latest = latestPitched
+         stream.latestAt = now
+diff -ruN a/src/audio/sfxPlayer.ts b/src/audio/sfxPlayer.ts
+--- a/src/audio/sfxPlayer.ts	2026-12-15 12:08:45.485278701 +0000
++++ b/src/audio/sfxPlayer.ts	2026-12-15 12:12:53.957272541 +0000
+@@ -1,6 +1,7 @@
+ import { SFX_URLS } from './sfxAssets'
+ import { ensureAudioContextRunning, getSharedAudioContext, type AudioContextLike, type GainNodeLike } from './webAudioApi'
+ import type { SfxHandle, SfxName, SfxPlayer } from './sfxContract'
++import { perfMark } from '../perf/perfMarks'
+ 
+ /**
+  * The real player narrows `SfxPlayer.play` to always return a handle. The wider
+@@ -165,6 +166,7 @@
+   }
+ 
+   function start(name: SfxName, buffer: AudioBuffer, handle: VoiceHandle): void {
++    perfMark(`sfx:${name}`)
+     const audioContext = getContext()
+     if (!audioContext || handle.stopped) return
+ 
+diff -ruN a/src/game/state/useHitStore.ts b/src/game/state/useHitStore.ts
+--- a/src/game/state/useHitStore.ts	2026-12-15 12:08:45.814010754 +0000
++++ b/src/game/state/useHitStore.ts	2026-12-15 12:12:53.959936436 +0000
+@@ -1,5 +1,6 @@
+ import { create } from 'zustand'
+ import type { JudgedHit } from '../types'
++import { perfMark } from '../../perf/perfMarks'
+ 
+ // The live hit store, in the shape of src/contracts/mocks/stores.ts's mock.
+ /**
+@@ -54,9 +55,12 @@
+   events: [],
+   total: 0,
+   epoch: 0,
+-  recordHit: (event) =>
+-    set((state) => ({ latest: event, events: appendBounded(state.events, [event]), total: state.total + 1 })),
+-  recordHits: (events) =>
++  recordHit: (event) => {
++    perfMark(`hit:${event.tier}`)
++    set((state) => ({ latest: event, events: appendBounded(state.events, [event]), total: state.total + 1 }))
++  },
++  recordHits: (events) => {
++    for (const event of events) perfMark(`hit:${event.tier}`)
+     set((state) =>
+       events.length === 0
+         ? state
+@@ -65,6 +69,7 @@
+             events: appendBounded(state.events, events),
+             total: state.total + events.length,
+           },
+-    ),
++    )
++  },
+   reset: () => set((state) => ({ latest: null, events: [], total: 0, epoch: state.epoch + 1 })),
+ }))
+diff -ruN a/src/game/state/useScoreStore.ts b/src/game/state/useScoreStore.ts
+--- a/src/game/state/useScoreStore.ts	2026-12-15 12:08:45.814049467 +0000
++++ b/src/game/state/useScoreStore.ts	2026-12-15 12:12:53.959960431 +0000
+@@ -1,6 +1,7 @@
+ import { create } from 'zustand'
+ import type { PlayerScore, ScoreState } from '../../contracts/types'
+ import { EMPTY_LINE_TALLY, type JudgedHit, type LineRatingEvent, type LineTally, type NoteWithId } from '../types'
++import { perfMark } from '../../perf/perfMarks'
+ 
+ // The live score store, in the shape of src/contracts/mocks/stores.ts's mock.
+ interface ScoreStoreState extends ScoreState {
+@@ -88,6 +89,7 @@
+       lineRatingByPlayerId = { ...lineRatingByPlayerId }
+       lineTallyByPlayerId = { ...lineTallyByPlayerId }
+       for (const line of lineRatings) {
++        perfMark(`line-rating:${line.rating}`)
+         lineRatingByPlayerId[line.playerId] = line
+         if (line.rating === 'poor') continue
+         const tally = lineTallyByPlayerId[line.playerId] ?? EMPTY_LINE_TALLY
+diff -ruN a/src/perf/PerfRecorder.ts b/src/perf/PerfRecorder.ts
+--- a/src/perf/PerfRecorder.ts	2026-12-15 12:08:45.819324818 +0000
++++ b/src/perf/PerfRecorder.ts	2026-12-15 12:12:53.961291067 +0000
+@@ -1,6 +1,7 @@
+ import { summarizeFrameTimes, type FrameSummary } from './frameStats'
+ import { analyzeHeap, type HeapPoint, type HeapSummary } from './heapAnalysis'
+ import { readHeapSampleMb } from './heapSample'
++import { readPerfMarks, setPerfMarksRecording } from './perfMarks'
+ 
+ /**
+  * Records what a stretch of play felt like, in numbers: the distribution of
+@@ -69,8 +70,22 @@
+   styleAndLayoutMs: number
+   /** The longest scripts in the frame. Names only: no paths, no URLs. */
+   scripts: Array<{ invoker: string; source: string; fn: string; ms: number; forcedLayoutMs: number }>
++  /**
++   * What the app marked (see perfMarks.ts) from 500 ms before the frame started until it ended,
++   * as `name +offset`, the offset in ms from the frame's start (negative: before it).
++   */
++  events: string[]
++}
++
++/** A mark the app dropped during the recording, ms after it started. */
++export interface ReportMark {
++  atMs: number
++  name: string
+ }
+ 
++const EVENT_LOOKBACK_MS = 500
++const MAX_REPORT_MARKS = 200
++
+ const LONG_FRAME_DETAILS_KEPT = 5
+ const LONG_FRAME_SCRIPTS_KEPT = 3
+ 
+@@ -109,6 +124,8 @@
+    * style and layout, rendering). Present only when the browser reports that detail.
+    */
+   longFrameDetails?: LongFrameDetail[]
++  /** The app's own timeline during the recording (pitch onsets, hits, verdicts, sounds); the last few hundred. */
++  marks?: ReportMark[]
+   heap: HeapSummary | null
+   video: VideoSummary[]
+   environment: Record<string, unknown>
+@@ -127,6 +144,8 @@
+   observe: (entryType: string, callback: (entries: DurationEntry[]) => void) => (() => void) | null
+   videos: () => VideoLike[]
+   environment: () => Record<string, unknown>
++  /** The app's timeline marks: switched on for a recording, read when it ends. Absent: no marks. */
++  marks?: { enable: (on: boolean) => void; read: () => Array<{ t: number; name: string }> }
+ }
+ 
+ interface PerformanceWithMemory extends Performance {
+@@ -154,6 +173,7 @@
+       }
+     },
+     videos: () => Array.from(document.querySelectorAll('video')),
++    marks: { enable: setPerfMarksRecording, read: readPerfMarks },
+     environment: () => {
+       const nav = navigator as Navigator & { deviceMemory?: number }
+       return {
+@@ -201,7 +221,7 @@
+   private heapTimer: unknown = null
+   private longTasks: (DurationSummary & { blockingMs: number }) | null = null
+   private animationFrames: (DurationSummary & { blockingMs: number }) | null = null
+-  private longFrameDetails: LongFrameDetail[] = []
++  private longFrames: Array<{ detail: LongFrameDetail; start: number; end: number }> = []
+   private stopObservers: Array<() => void> = []
+   private videoBaseline = new Map<VideoLike, VideoQualityLike>()
+ 
+@@ -248,16 +268,36 @@
+         ms: round1(script.duration),
+         forcedLayoutMs: round1(script.forcedStyleAndLayoutDuration ?? 0),
+       }))
+-    this.longFrameDetails.push({
+-      atMs: round1(entry.startTime - this.startedAtNow),
+-      durationMs: round1(entry.duration),
+-      beforeRenderMs: renderStart === null ? round1(entry.duration) : round1(renderStart - entry.startTime),
+-      renderMs: renderStart === null ? 0 : round1(end - renderStart),
+-      styleAndLayoutMs: styleStart === null ? 0 : round1(end - styleStart),
+-      scripts,
++    this.longFrames.push({
++      start: entry.startTime,
++      end,
++      detail: {
++        atMs: round1(entry.startTime - this.startedAtNow),
++        durationMs: round1(entry.duration),
++        beforeRenderMs: renderStart === null ? round1(entry.duration) : round1(renderStart - entry.startTime),
++        renderMs: renderStart === null ? 0 : round1(end - renderStart),
++        styleAndLayoutMs: styleStart === null ? 0 : round1(end - styleStart),
++        scripts,
++        events: [],
++      },
+     })
+-    this.longFrameDetails.sort((a, b) => b.durationMs - a.durationMs)
+-    if (this.longFrameDetails.length > LONG_FRAME_DETAILS_KEPT) this.longFrameDetails.length = LONG_FRAME_DETAILS_KEPT
++    this.longFrames.sort((a, b) => b.detail.durationMs - a.detail.durationMs)
++    if (this.longFrames.length > LONG_FRAME_DETAILS_KEPT) this.longFrames.length = LONG_FRAME_DETAILS_KEPT
++  }
++
++  /** The frame's detail, with the app's marks from just before it until it ended. */
++  private withEvents(
++    frame: { detail: LongFrameDetail; start: number; end: number },
++    marks: Array<{ t: number; name: string }>,
++  ): LongFrameDetail {
++    const events = marks
++      .filter((mark) => mark.t >= frame.start - EVENT_LOOKBACK_MS && mark.t <= frame.end)
++      .map((mark) => `${mark.name} ${mark.t >= frame.start ? '+' : ''}${Math.round(mark.t - frame.start)}ms`)
++    return { ...frame.detail, events }
++  }
++
++  private reportMarks(marks: Array<{ t: number; name: string }>): ReportMark[] {
++    return marks.slice(-MAX_REPORT_MARKS).map((mark) => ({ atMs: round1(mark.t - this.startedAtNow), name: mark.name }))
+   }
+ 
+   private sampleHeap(): void {
+@@ -276,7 +316,8 @@
+     this.heapPoints = []
+     this.longTasks = null
+     this.animationFrames = null
+-    this.longFrameDetails = []
++    this.longFrames = []
++    this.env.marks?.enable(true)
+     this.startedAtNow = this.env.now()
+     this.startedAtEpochMs = this.env.epochMs()
+ 
+@@ -329,6 +370,8 @@
+     this.heapTimer = null
+     for (const stopObserving of this.stopObservers) stopObserving()
+     this.stopObservers = []
++    const marks = this.env.marks?.read() ?? []
++    this.env.marks?.enable(false)
+ 
+     const endedAtNow = this.env.now()
+     const video: VideoSummary[] = []
+@@ -362,7 +405,8 @@
+       frames: summarizeFrameTimes(this.frames.subarray(0, this.count)),
+       longTasks: longTasks ? { count: longTasks.count, totalMs: longTasks.totalMs, maxMs: longTasks.maxMs } : null,
+       longAnimationFrames: animationFrames,
+-      ...(this.longFrameDetails.length > 0 ? { longFrameDetails: this.longFrameDetails } : {}),
++      ...(this.longFrames.length > 0 ? { longFrameDetails: this.longFrames.map((frame) => this.withEvents(frame, marks)) } : {}),
++      ...(marks.length > 0 ? { marks: this.reportMarks(marks) } : {}),
+       heap: analyzeHeap(this.heapPoints),
+       video,
+       environment: this.env.environment(),
+diff -ruN a/src/perf/PerfRecorderHost.tsx b/src/perf/PerfRecorderHost.tsx
+--- a/src/perf/PerfRecorderHost.tsx	2026-12-15 12:08:45.819362578 +0000
++++ b/src/perf/PerfRecorderHost.tsx	2026-12-15 12:12:53.961115514 +0000
+@@ -2,9 +2,11 @@
+ import { usePitchStore } from '../audio/pitchStore'
+ import { useScoreStore } from '../game/state/useScoreStore'
+ import { useSceneStore } from '../scenes/sceneStore'
++import { getBurstGpuStatus } from '../game/effects/burst/burstRenderer'
+ import { copyText } from './copyText'
+ import { PerfRecorder, createLiveRecorderEnv, type PerfReport } from './PerfRecorder'
+ import { formatElapsed, formatReportJson, summarizeReportLine } from './perfReportText'
++import { describeWebgl } from './webglInfo'
+ 
+ /** Ctrl+Shift+F9 starts and stops a recording. */
+ export function isRecorderHotkey(event: Pick<KeyboardEvent, 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'key'>): boolean {
+@@ -48,6 +50,10 @@
+         scene: useSceneStore.getState().current,
+         singers: useScoreStore.getState().players.length,
+         activeCaptures: Object.keys(usePitchStore.getState().activeCaptures).length,
++        // Whether the hit bursts are on the GPU ('ready') or the CSS fallback ('failed'), and what
++        // WebGL really is here: a software renderer answers WebGL2 too, only slowly.
++        burstLayer: getBurstGpuStatus(),
++        webgl: describeWebgl(),
+       })),
+     )
+     return recorderRef.current
+diff -ruN a/src/perf/__tests__/PerfRecorder.test.ts b/src/perf/__tests__/PerfRecorder.test.ts
+--- a/src/perf/__tests__/PerfRecorder.test.ts	2026-12-15 12:08:45.819585926 +0000
++++ b/src/perf/__tests__/PerfRecorder.test.ts	2026-12-15 12:12:53.961146057 +0000
+@@ -261,6 +261,49 @@
+       ])
+     })
+ 
++    it('lists what the app marked around each slow frame, and the timeline itself', () => {
++      const world = fakeWorld()
++      const marks: Array<{ t: number; name: string }> = []
++      let marking = false
++      world.env.marks = {
++        enable: (on) => {
++          marking = on
++          if (on) marks.length = 0
++        },
++        read: () => marks.slice(),
++      }
++      const recorder = new PerfRecorder(world.env)
++      recorder.start()
++      expect(marking).toBe(true)
++      const started = world.env.now()
++
++      marks.push({ t: started + 1000, name: 'early' }) // far outside any slow frame
++      marks.push({ t: started + 1700, name: 'pitch:onset' }) // 300 ms before the frame
++      marks.push({ t: started + 2040, name: 'hit:epic' }) // during it
++      marks.push({ t: started + 2200, name: 'late' }) // after it ended
++      world.emit('long-animation-frame', [{ duration: 100, startTime: started + 2000, renderStart: started + 2090 }])
++      const report = recorder.stop()!
++
++      expect(marking).toBe(false)
++      expect(report.longFrameDetails![0].events).toEqual(['pitch:onset -300ms', 'hit:epic +40ms'])
++      expect(report.marks).toEqual([
++        { atMs: 1000, name: 'early' },
++        { atMs: 1700, name: 'pitch:onset' },
++        { atMs: 2040, name: 'hit:epic' },
++        { atMs: 2200, name: 'late' },
++      ])
++    })
++
++    it('has no marks and no events when the app gives none', () => {
++      const world = fakeWorld()
++      const recorder = new PerfRecorder(world.env)
++      recorder.start()
++      world.emit('long-animation-frame', [{ duration: 90, startTime: world.env.now() + 10 }])
++      const report = recorder.stop()!
++      expect(report.marks).toBeUndefined()
++      expect(report.longFrameDetails![0].events).toEqual([])
++    })
++
+     it('leaves the detail out when the browser gives none', () => {
+       const world = fakeWorld()
+       const recorder = new PerfRecorder(world.env)
+diff -ruN a/src/perf/__tests__/perfMarks.test.ts b/src/perf/__tests__/perfMarks.test.ts
+--- a/src/perf/__tests__/perfMarks.test.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/perf/__tests__/perfMarks.test.ts	2026-12-15 12:12:53.961212144 +0000
+@@ -0,0 +1,35 @@
++import { describe, expect, it, afterEach } from 'vitest'
++import { perfMark, readPerfMarks, setPerfMarksRecording } from '../perfMarks'
++
++describe('perfMarks', () => {
++  afterEach(() => setPerfMarksRecording(false))
++
++  it('records nothing unless a recording switched it on', () => {
++    perfMark('ignored')
++    expect(readPerfMarks()).toEqual([])
++  })
++
++  it('records in order while on, and starts clean each time it is switched on', () => {
++    setPerfMarksRecording(true)
++    perfMark('a')
++    perfMark('b')
++    expect(readPerfMarks().map((mark) => mark.name)).toEqual(['a', 'b'])
++    expect(readPerfMarks()[1].t).toBeGreaterThanOrEqual(readPerfMarks()[0].t)
++
++    setPerfMarksRecording(false)
++    perfMark('after')
++    expect(readPerfMarks().map((mark) => mark.name)).toEqual(['a', 'b'])
++
++    setPerfMarksRecording(true)
++    expect(readPerfMarks()).toEqual([])
++  })
++
++  it('keeps only the most recent few hundred', () => {
++    setPerfMarksRecording(true)
++    for (let i = 0; i < 500; i += 1) perfMark(`m${i}`)
++    const marks = readPerfMarks()
++    expect(marks).toHaveLength(400)
++    expect(marks[0].name).toBe('m100')
++    expect(marks[399].name).toBe('m499')
++  })
++})
+diff -ruN a/src/perf/__tests__/webglInfo.test.ts b/src/perf/__tests__/webglInfo.test.ts
+--- a/src/perf/__tests__/webglInfo.test.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/perf/__tests__/webglInfo.test.ts	2026-12-15 12:12:53.961223849 +0000
+@@ -0,0 +1,11 @@
++import { describe, expect, it } from 'vitest'
++import { describeWebgl } from '../webglInfo'
++
++describe('describeWebgl', () => {
++  it('reports WebGL2 as unavailable where the browser has none (jsdom), and does not throw', () => {
++    const info = describeWebgl()
++    expect(info).toEqual({ webgl2: false, renderer: null })
++    // Asked once, then kept.
++    expect(describeWebgl()).toBe(info)
++  })
++})
+diff -ruN a/src/perf/perfMarks.ts b/src/perf/perfMarks.ts
+--- a/src/perf/perfMarks.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/perf/perfMarks.ts	2026-12-15 12:12:53.961100186 +0000
+@@ -0,0 +1,35 @@
++/**
++ * A tiny timeline of what the app was doing, for the performance recorder.
++ *
++ * A slow frame on its own says *when* but not *what*. The recorder switches
++ * this on for the length of a recording; the app drops a mark at the moments
++ * that matter (a pitched note starting, a hit judged, a verdict shown, a sound
++ * played), and the report then lists the marks around each slow frame.
++ *
++ * Off -- which is nearly always -- `perfMark` is one boolean test.
++ */
++export interface PerfMark {
++  /** `performance.now()` when it happened. */
++  t: number
++  name: string
++}
++
++const MAX_MARKS = 400
++
++let recording = false
++let marks: PerfMark[] = []
++
++export function setPerfMarksRecording(on: boolean): void {
++  recording = on
++  if (on) marks = []
++}
++
++export function perfMark(name: string): void {
++  if (!recording) return
++  marks.push({ t: performance.now(), name })
++  if (marks.length > MAX_MARKS) marks.splice(0, marks.length - MAX_MARKS)
++}
++
++export function readPerfMarks(): PerfMark[] {
++  return marks.slice()
++}
+diff -ruN a/src/perf/webglInfo.ts b/src/perf/webglInfo.ts
+--- a/src/perf/webglInfo.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/perf/webglInfo.ts	2026-12-15 12:12:53.961280579 +0000
+@@ -0,0 +1,34 @@
++/**
++ * What the renderer's WebGL really is, for the performance report.
++ *
++ * "Is the hit-burst layer on the GPU?" depends on WebGL2 existing and being
++ * hardware: a software renderer (SwiftShader, "Microsoft Basic Render Driver")
++ * answers `getContext('webgl2')` too, just slowly. The unmasked renderer string
++ * tells them apart. Asked once and kept, so it is never a per-frame cost.
++ */
++export interface WebglInfo {
++  webgl2: boolean
++  /** The unmasked renderer string (the GPU model, or the software rasteriser), when the browser reveals it. */
++  renderer: string | null
++}
++
++let cached: WebglInfo | null = null
++
++export function describeWebgl(): WebglInfo {
++  if (cached) return cached
++  let info: WebglInfo = { webgl2: false, renderer: null }
++  try {
++    const canvas = document.createElement('canvas')
++    const gl = canvas.getContext('webgl2')
++    if (gl) {
++      const debug = gl.getExtension('WEBGL_debug_renderer_info')
++      const renderer = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : null
++      info = { webgl2: true, renderer: typeof renderer === 'string' ? renderer : null }
++      gl.getExtension('WEBGL_lose_context')?.loseContext()
++    }
++  } catch {
++    // Reported as unavailable.
++  }
++  cached = info
++  return info
++}

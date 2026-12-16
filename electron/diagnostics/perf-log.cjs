@@ -17,6 +17,8 @@
 // Writes, to <userData>/perf/:
 //   <stamp>-processes.csv   one row a second: CPU % and memory per process type
 //   <stamp>-gpu.json        GPU feature status, GPU info, displays, versions
+//                           (taken GPU_REPORT_DELAY_MS after start: asked at launch, the GPU
+//                           process has not initialised yet and everything reads as "disabled")
 'use strict'
 
 const fs = require('node:fs')
@@ -25,6 +27,16 @@ const path = require('node:path')
 const ENV_FLAG = 'AETHERSTAR_PERF_LOG'
 const ARG_FLAG = '--perf-log'
 const DEFAULT_INTERVAL_MS = 1000
+/**
+ * How long after launch the GPU report is taken.
+ *
+ * At launch the GPU process has not finished initialising, and Electron answers
+ * from what it knows so far: every feature "disabled_software", no GL, no ANGLE,
+ * `initializationTime: 0`. That reads exactly like a machine with no GPU
+ * acceleration and is simply an early snapshot. By the time the first window is
+ * up and a song is loading, the answer is the real one.
+ */
+const GPU_REPORT_DELAY_MS = 15_000
 
 /** Whether this launch asked for the log. */
 function perfLogRequested(argv = process.argv, env = process.env) {
@@ -94,7 +106,7 @@ async function collectGpuReport({ app, screen, versions = process.versions, plat
     report.featureStatusError = String(error && error.message ? error.message : error)
   }
   try {
-    report.gpuInfo = await app.getGPUInfo('basic')
+    report.gpuInfo = await app.getGPUInfo('complete')
   } catch (error) {
     report.gpuInfoError = String(error && error.message ? error.message : error)
   }
@@ -128,6 +140,7 @@ function startPerfLog({
   fsImpl = fs,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
+  gpuDelayMs = GPU_REPORT_DELAY_MS,
   log = console,
 }) {
   const base = path.join(dir, stamp(now()))
@@ -144,10 +157,25 @@ function startPerfLog({
     return { stop() {}, files }
   }
 
-  // One slow GPU query must not delay the first samples, so it runs on its own.
-  collectGpuReport({ app, screen })
-    .then((report) => fsImpl.writeFileSync(files.gpu, JSON.stringify(report, null, 2)))
-    .catch((error) => log.error('[perf-log] could not write the GPU report:', error))
+  // One slow GPU query must not delay the first samples, so it runs on its own,
+  // and late enough that the GPU process has actually started (see GPU_REPORT_DELAY_MS).
+  let gpuTimer = null
+  const writeGpuReport = () => {
+    gpuTimer = null
+    if (stopped) return
+    collectGpuReport({ app, screen })
+      .then((report) => {
+        report.takenAfterMs = now() - startedAt
+        fsImpl.writeFileSync(files.gpu, JSON.stringify(report, null, 2))
+      })
+      .catch((error) => log.error('[perf-log] could not write the GPU report:', error))
+  }
+  if (gpuDelayMs > 0) {
+    gpuTimer = setTimer(writeGpuReport, gpuDelayMs)
+    if (gpuTimer && typeof gpuTimer.unref === 'function') gpuTimer.unref()
+  } else {
+    writeGpuReport()
+  }
 
   const sample = () => {
     if (stopped) return
@@ -178,11 +206,14 @@ function startPerfLog({
       stopped = true
       if (timer !== null) clearTimer(timer)
       timer = null
+      if (gpuTimer !== null) clearTimer(gpuTimer)
+      gpuTimer = null
     },
   }
 }
 
 module.exports = {
+  GPU_REPORT_DELAY_MS,
   ENV_FLAG,
   ARG_FLAG,
   COLUMNS,

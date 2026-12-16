@@ -104,6 +104,119 @@ scenario down as well.
   frame time is bad and neither the report nor the CPU explains it.
 - **DevTools Performance panel** on a run: where a long task spent its time.
 
+## A slow frame nothing in the report explains: the Chromium trace
+
+Sometimes the report shows a frame of 60-80 ms with **no script of 5 ms or more,
+almost no rendering, little style/layout and no CPU spike** (`longFrameDetails`:
+`scripts: []`, `renderMs` and `styleAndLayoutMs` small, the time all in
+`beforeRenderMs`). That time went somewhere the page cannot see: garbage
+collection, the scheduler, the GPU or the video pipeline. A Chromium trace shows
+what every thread of every process was doing.
+
+### Making one
+
+1. Start the game and get to the song. Press **Ctrl+Shift+F10**. A red
+   `TRACE` label shows (the Electron window only; in a browser it says so).
+   This also starts a normal performance recording (`REC`) unless one is
+   already running, so the report can say which frames were slow.
+2. Play until the stutter happens, **then stop right away** with
+   **Ctrl+Shift+F10** again. The trace is a ring buffer that keeps the **latest
+   stretch** (about 10-25 s at the standard preset), so stopping within a few
+   seconds of the stutter is what keeps it in.
+3. `Saving trace...` shows for a few seconds: serialising a trace is slow
+   (1.7 s for a 15 MB trace here) and the game may judder meanwhile. That is
+   expected, which is why the recording is stopped *before* the trace is
+   saved: it does not end up in the numbers.
+4. The label then shows the file and the path is copied to the clipboard. The
+   recording's report (also copied) has a `trace` block with the same file.
+
+Files, in `<userData>/traces/` (on Windows `%APPDATA%\aetherstar\traces\`):
+
+- `aetherstar-trace-<UTC stamp>.json`: the trace (Chrome JSON trace format).
+- `aetherstar-trace-<UTC stamp>.meta.json`: when it ran (wall clock), the
+  settings, the categories, the page context at start and stop (scene,
+  singers, `burstLayer`, `webgl`), and every severe frame the page saw.
+
+The eight newest traces are kept; older ones are deleted. A trace nobody stopped
+is stopped and saved by itself after five minutes, and one still running at quit
+is saved first.
+
+### Reading it
+
+Open the `.json` in <https://ui.perfetto.dev> (Open trace file), or in
+`chrome://tracing`, or DevTools > Performance > Load profile.
+
+- Search for **`aetherstar:severe-frame`**: one span per frame of 50 ms or
+  more, on the renderer main thread, placed exactly where the slow frame was.
+  `aetherstar:trace-start` / `aetherstar:trace-stop` mark the ends. The same
+  frames are in the sidecar's `markers` with wall-clock times, and the report's
+  `longFrameDetails[].atMs` is relative to the recording's start, so the three
+  line up.
+- On the **`CrRendererMain`** track under the span: `ThreadControllerImpl::RunTask`
+  is each task and what it contains. A long task with `MajorGC`, `MinorGC`,
+  `V8.GC_*` or `CppGC.*` inside is garbage collection; a long task with nothing
+  inside, or a gap, points at the thread not running (the OS) or waiting.
+- **GPU**: `CrGpuMain` (GPU process), `VizCompositorThread`,
+  `DisplayScheduler::DrawAndSwap`, `GpuChannel::Flush`, `Graphics.Pipeline.*`;
+  the renderer's `Compositor` thread for `cc` work.
+- **Video**: `VideoDecoderStream::Decode`, `VideoFrameSubmitter::OnBeginFrame`,
+  and the `Media` and `VideoFrameCompositor` threads.
+
+Perfetto may list a `json_parser_failure` under *Info and stats*. It is
+Chromium's legacy "step" events (`ph: "T"`, from `Graphics.Pipeline.DrawAndSwap`),
+which Perfetto does not read; everything else loads. The "overlapping complete
+event" notice is harmless as well.
+
+### What is recorded
+
+Every category below exists in Electron 37.10.3 (`contentTracing.getCategories()`
+lists 288; `start()` re-checks against the running build and reports any it
+had to leave out, because Chromium accepts a misspelt name without complaint).
+
+| Area | Categories (standard preset) |
+| --- | --- |
+| Main thread, all tasks | `toplevel` |
+| Scheduler | `scheduler`, `scheduler.long_tasks`, `renderer.scheduler` |
+| V8 / garbage collection / JS | `v8`, `v8.execute`, `cppgc` |
+| Blink and rendering | `blink`, `blink.user_timing` (our marks), `devtools.timeline` |
+| Compositor and GPU | `cc`, `viz`, `gpu`, `gpu.angle`, `graphics.pipeline` |
+| Video and audio | `media`, `audio`, `webaudio` |
+
+Measured on a 1080p VP9 video plus WebGL/canvas page, `toplevel` is the largest
+(about 1.3 MB/s); `cc`, `viz`, `gpu` and `graphics.pipeline` a few hundred KB/s
+each. `scheduler` produced no events there, and `audio`/`webaudio` only produce
+events while sound plays. Left out on purpose because they are huge on their
+own: `disabled-by-default-v8.gc` (14 MB in 3 s on an allocation-heavy page) and
+`disabled-by-default-devtools.timeline.frame` (16 MB in 3 s).
+
+Environment variables for a launch (all optional):
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `AETHERSTAR_TRACE_PRESET` | `standard`, or `deep` (adds the detailed GC phases, `sequence_manager`, `ipc`, `latency`, `input`; several times larger) | `standard` |
+| `AETHERSTAR_TRACE_BUFFER_MB` | Chromium's ring buffer, 2-128. The JSON came out at 3-4.5 times this (4 MB gave 18 MB, 12 MB gave 40 MB) | 16 (a file of roughly 50-70 MB) |
+| `AETHERSTAR_TRACE_MAX_SECONDS` | Automatic stop of a forgotten trace, 10-3600 | 300 |
+| `AETHERSTAR_TRACE_KEEP` | Traces kept in the folder, 1-100 | 8 |
+
+### Limits
+
+- **Overhead.** Tracing is not free: on a CPU-bound software-rendered test page
+  the frame time was 3-4% higher while tracing (three runs). Not measured on
+  real Windows hardware, so compare a traced run only with another traced run,
+  and treat it as a way to find *what* happened, not as a measurement of how
+  smooth the game is.
+- **Size.** The standard preset writes about 4 MB of JSON per second of buffer
+  contents; the ring buffer bounds it, so a trace is tens of MB, not more.
+  Events older than the buffer are gone: a ring buffer is per-thread chunks, so
+  the oldest edge of the trace is ragged and an old marker can be missing (the
+  sidecar still has every severe frame).
+- **Not visible.** Our own native threads (the pitch detector) are not Chromium
+  threads and do not appear. The in-app report's `marks` and the CPU log cover them.
+- **Stopping stalls.** Writing the trace takes seconds and the game may stutter
+  meanwhile; never measure anything in that window.
+- Nothing is traced until the key is pressed, and the recorder is only loaded
+  then: an app that never traces pays for five IPC handlers.
+
 ## Deciding whether a change is worth keeping
 
 A change, and above all a **graphics flag**, is kept only if it improves p99

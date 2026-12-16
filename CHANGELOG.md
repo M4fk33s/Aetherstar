@@ -39,6 +39,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Chromium trace for slow frames the report cannot explain.** Ctrl+Shift+F10 (desktop app only)
+  starts a Chromium trace -- garbage collection, scheduler and main-thread tasks, Blink, compositor,
+  GPU, video and audio -- together with a performance recording, and stops both on the next press.
+  The trace is a ring buffer (the latest stretch is kept) saved as Chrome JSON, which Perfetto opens,
+  in `<userData>/traces/` with a sidecar of when it ran and the severe frames the page saw; the
+  path is shown and copied, and the recording's report links to it. Frames of 50 ms or more are
+  marked inside the trace as `aetherstar:severe-frame`. Only one trace can run at a time, a forgotten
+  one stops itself after five minutes, one still running at quit is saved, and the eight newest are
+  kept. Nothing is traced, and nothing is loaded, until the key is pressed. See
+  `docs/performance-measurement.md`.
+- The performance log's GPU report (`--perf-log`) is now taken 15 seconds after launch instead of at
+  launch. Asked at launch, the GPU process has not finished starting and every feature reads
+  "disabled_software", which looks like a machine with no GPU acceleration but is just an early
+  snapshot.
+- A performance recording (Ctrl+Shift+F9) now also reports whether the hit bursts are on the GPU or on
+  the CSS fallback and what WebGL really is (`burstLayer`, `webgl`), and carries a timeline of what the
+  app was doing (`marks`: pitched note starts, hits, line verdicts, sounds). Each slow frame in
+  `longFrameDetails` lists the marks from 500 ms before it until it ended.
 - The start-of-song warm-up now also covers the line verdicts ("Perfect!", "Great!", ...) and the
   score cards (each is nudged once by half a pixel and put back exactly), and it runs for players
   with reduced motion too -- the static hit word they get is warmed the same way. Players on slower

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { PlayerScore, ScoreState } from '../../contracts/types'
 import { EMPTY_LINE_TALLY, type JudgedHit, type LineRatingEvent, type LineTally, type NoteWithId } from '../types'
+import { perfMark } from '../../perf/perfMarks'
 
 // The live score store, in the shape of src/contracts/mocks/stores.ts's mock.
 interface ScoreStoreState extends ScoreState {
@@ -88,6 +89,7 @@ export const useScoreStore = create<ScoreStoreState>((set, get) => ({
       lineRatingByPlayerId = { ...lineRatingByPlayerId }
       lineTallyByPlayerId = { ...lineTallyByPlayerId }
       for (const line of lineRatings) {
+        perfMark(`line-rating:${line.rating}`)
         lineRatingByPlayerId[line.playerId] = line
         if (line.rating === 'poor') continue
         const tally = lineTallyByPlayerId[line.playerId] ?? EMPTY_LINE_TALLY

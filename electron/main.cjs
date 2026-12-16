@@ -103,6 +103,10 @@ let latestCpuPercent = 0
 let stopCpuSampling = null
 // Set when the opt-in perf log is running (see diagnostics/perf-log.cjs).
 let stopPerfLog = null
+/** The opt-in trace recorder's IPC (diagnostics/trace-ipc.cjs); its recorder only exists once a trace is started. */
+let traceIpc = null
+/** Set once a trace running at quit has been saved, so the quit can go ahead. */
+let traceSavedForQuit = false
 /** What registerAudioIpcHandlers returned -- its dispose() closes every capture on quit. */
 let audioIpc = null
 /** Stops the language-folder watcher (registerLanguageIpc). */
@@ -496,7 +500,14 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  // A trace still recording is saved first, not lost: hold the quit, write it, quit again.
+  if (traceIpc?.isActive() && !traceSavedForQuit) {
+    event.preventDefault()
+    traceSavedForQuit = true
+    traceIpc.dispose().finally(() => app.quit())
+    return
+  }
   isQuitting = true
   stopCpuSampling?.()
   stopPerfLog?.()
@@ -686,6 +697,14 @@ function registerIpcHandlers() {
   registerMultiplayerIpcHandlers()
   registerCalibrationIpcHandlers()
   registerLanguageIpc()
+  traceIpc = require('./diagnostics/trace-ipc.cjs').registerTraceIpc({
+    ipcMain,
+    channels: IPC_CHANNELS,
+    dir: path.join(app.getPath('userData'), 'traces'),
+    appVersion: app.getVersion(),
+    getMainWindow: () => mainWindow,
+    getAllWindows: () => BrowserWindow.getAllWindows(),
+  })
 
   const audioBridge = createNativeBridge() ?? OFFLINE_AUDIO_BRIDGE
   if (audioBridge === OFFLINE_AUDIO_BRIDGE) {

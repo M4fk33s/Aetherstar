@@ -91,6 +91,16 @@ const IPC_CHANNELS = {
   // Renderer -> main, fire-and-forget: the language now on screen, so native
   // dialogs the main process shows use it too.
   I18N_SET_ACTIVE_LANGUAGE: { channel: 'i18n:set-active-language', direction: 'send' },
+
+  // Opt-in Chromium trace recording (electron/diagnostics/trace-recorder.cjs):
+  // start/stop from the main window (Ctrl+Shift+F10), status, and the slow
+  // frames the page saw while it ran. TRACE_STOPPED is main -> renderer, sent
+  // only when the recorder stopped by itself (the time limit).
+  TRACE_START: { channel: 'trace:start', direction: 'invoke' },
+  TRACE_STOP: { channel: 'trace:stop', direction: 'invoke' },
+  TRACE_STATUS: { channel: 'trace:status', direction: 'invoke' },
+  TRACE_MARKER: { channel: 'trace:marker', direction: 'send' },
+  TRACE_STOPPED: { channel: 'trace:stopped', direction: 'send' },
 }
 
 module.exports = { IPC_CHANNELS }

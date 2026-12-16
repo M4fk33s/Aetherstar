@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { JudgedHit } from '../types'
+import { perfMark } from '../../perf/perfMarks'
 
 // The live hit store, in the shape of src/contracts/mocks/stores.ts's mock.
 /**
@@ -54,9 +55,12 @@ export const useHitStore = create<HitStoreState>((set) => ({
   events: [],
   total: 0,
   epoch: 0,
-  recordHit: (event) =>
-    set((state) => ({ latest: event, events: appendBounded(state.events, [event]), total: state.total + 1 })),
-  recordHits: (events) =>
+  recordHit: (event) => {
+    perfMark(`hit:${event.tier}`)
+    set((state) => ({ latest: event, events: appendBounded(state.events, [event]), total: state.total + 1 }))
+  },
+  recordHits: (events) => {
+    for (const event of events) perfMark(`hit:${event.tier}`)
     set((state) =>
       events.length === 0
         ? state
@@ -65,6 +69,7 @@ export const useHitStore = create<HitStoreState>((set) => ({
             events: appendBounded(state.events, events),
             total: state.total + events.length,
           },
-    ),
+    )
+  },
   reset: () => set((state) => ({ latest: null, events: [], total: 0, epoch: state.epoch + 1 })),
 }))

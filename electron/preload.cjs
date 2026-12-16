@@ -79,6 +79,12 @@ const IPC_CHANNELS = {
   I18N_OPEN_LANGUAGES_FOLDER: 'i18n:open-languages-folder',
   I18N_LANGUAGES_CHANGED: 'i18n:languages-changed',
   I18N_SET_ACTIVE_LANGUAGE: 'i18n:set-active-language',
+
+  TRACE_START: 'trace:start',
+  TRACE_STOP: 'trace:stop',
+  TRACE_STATUS: 'trace:status',
+  TRACE_MARKER: 'trace:marker',
+  TRACE_STOPPED: 'trace:stopped',
 }
 
 // Pure, so it is testable without a DOM; `location` is only read (guarded)
@@ -335,6 +341,26 @@ const api = {
       const listener = () => callback()
       ipcRenderer.on(IPC_CHANNELS.I18N_LANGUAGES_CHANGED, listener)
       return () => ipcRenderer.removeListener(IPC_CHANNELS.I18N_LANGUAGES_CHANGED, listener)
+    },
+  },
+
+  /**
+   * Opt-in Chromium trace recording for hunting slow frames the page cannot
+   * explain (Ctrl+Shift+F10, src/perf). Nothing runs unless asked: the main
+   * process loads its recorder on the first start. See
+   * electron/diagnostics/trace-recorder.cjs.
+   */
+  trace: {
+    start: (context) => ipcRenderer.invoke(IPC_CHANNELS.TRACE_START, context),
+    stop: (context) => ipcRenderer.invoke(IPC_CHANNELS.TRACE_STOP, context),
+    status: () => ipcRenderer.invoke(IPC_CHANNELS.TRACE_STATUS),
+    /** A slow frame the page saw, so it can be found in the trace. Fire-and-forget. */
+    mark: (marker) => ipcRenderer.send(IPC_CHANNELS.TRACE_MARKER, marker),
+    /** The recorder stopped by itself (time limit). @returns {() => void} unsubscribe */
+    onStopped: (callback) => {
+      const listener = (_event, result) => callback(result)
+      ipcRenderer.on(IPC_CHANNELS.TRACE_STOPPED, listener)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.TRACE_STOPPED, listener)
     },
   },
 }

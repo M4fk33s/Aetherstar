@@ -242,13 +242,67 @@ describe('startPerfLog', () => {
   it('writes the GPU report alongside', async () => {
     const dir = tempDir()
     const clock = fakeClock()
-    const log = startPerfLog({ app: fakeApp(), screen, dir, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, log: quiet })
+    const log = startPerfLog({ app: fakeApp(), screen, dir, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, gpuDelayMs: 0, log: quiet })
 
     await new Promise((resolve) => setImmediate(resolve))
     log.stop()
 
     const report = JSON.parse(fs.readFileSync(log.files.gpu, 'utf8'))
     expect(report.featureStatus.video_decode).toBe('enabled')
+  })
+
+  describe('the GPU report is taken once the GPU process is up, not at launch', () => {
+    /** Two timers, because the sampler and the GPU report each have their own. */
+    function twoTimers() {
+      const queue = []
+      return {
+        setTimer: (fn, ms) => {
+          const handle = { fn, ms, cancelled: false, unref() {} }
+          queue.push(handle)
+          return handle
+        },
+        clearTimer: (handle) => {
+          if (handle) handle.cancelled = true
+        },
+        fireGpu() {
+          const handle = queue.find((entry) => entry.ms === 15_000 && !entry.cancelled)
+          if (handle) handle.fn()
+          return Boolean(handle)
+        },
+      }
+    }
+
+    it('does not ask at launch, and asks for the complete info when it does', async () => {
+      const dir = tempDir()
+      const timers = twoTimers()
+      const asked = []
+      const app = { ...fakeApp(), getGPUInfo: async (kind) => (asked.push(kind), { kind }) }
+      const log = startPerfLog({ app, screen, dir, now: () => 1_700_000_000_000, setTimer: timers.setTimer, clearTimer: timers.clearTimer, log: quiet })
+
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(asked).toEqual([])
+      expect(fs.existsSync(log.files.gpu)).toBe(false)
+
+      expect(timers.fireGpu()).toBe(true)
+      await new Promise((resolve) => setImmediate(resolve))
+      log.stop()
+
+      expect(asked).toEqual(['complete'])
+      const report = JSON.parse(fs.readFileSync(log.files.gpu, 'utf8'))
+      expect(report.gpuInfo).toEqual({ kind: 'complete' })
+      expect(report.takenAfterMs).toBe(0)
+    })
+
+    it('never writes it if the log was stopped first', async () => {
+      const dir = tempDir()
+      const timers = twoTimers()
+      const log = startPerfLog({ app: fakeApp(), screen, dir, now: () => 1_700_000_000_000, setTimer: timers.setTimer, clearTimer: timers.clearTimer, log: quiet })
+      log.stop()
+
+      expect(timers.fireGpu()).toBe(false)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(fs.existsSync(log.files.gpu)).toBe(false)
+    })
   })
 
   it('turns itself off, rather than throwing, if it cannot write', () => {
