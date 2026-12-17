@@ -62,6 +62,14 @@ export interface AppPreferences {
   /** Settings > Graphics > Live ranking. See RankingPlacement. */
   rankingPlacement: RankingPlacement
   /**
+   * Settings > Audio & Mics > Volume, under the Effects slider: keep the sounds
+   * that play *during* a song (the hit sounds, the duel lead-change chime)
+   * silent. Everything outside singing -- menus, countdown, results -- still
+   * plays. Read when a sound is about to start, so flipping it applies to the
+   * very next one.
+   */
+  muteEffectsWhileSinging: boolean
+  /**
    * The "Group by artist" box on the song-selection page: songs are clustered
    * under a heading per artist. A way of looking at the list rather than a
    * filter, so it is remembered and a finished song does not reset it.

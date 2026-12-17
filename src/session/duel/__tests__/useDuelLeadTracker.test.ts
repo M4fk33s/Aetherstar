@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useDuelLeadTracker } from '../useDuelLeadTracker'
 import { useScoreStore } from '../../../game/state/useScoreStore'
+import { useSfx } from '../../../audio/useSfx'
+import { useAppPreferencesStore } from '../../../settings/appPreferencesStore'
 
 describe('useDuelLeadTracker', () => {
   beforeEach(() => {
@@ -79,5 +81,51 @@ describe('useDuelLeadTracker', () => {
     expect(result.current.leaderPlayerId).toBe('p1')
     expect(result.current.leadDelta).toBe(4000)
     expect(result.current.momentum).toBe(-1)
+  })
+})
+
+describe('useDuelLeadTracker lead-change chime', () => {
+  const overtake = () =>
+    act(() => {
+      useScoreStore.setState({
+        players: [
+          { playerId: 'p1', name: 'Alice', score: 1000, combo: 0, rank: 2 },
+          { playerId: 'p2', name: 'Bob', score: 1300, combo: 0, rank: 1 },
+        ],
+        combo: 0,
+        rank: ['p2', 'p1'],
+      })
+    })
+
+  let play: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    play = vi.fn()
+    useSfx.setState({ play })
+    useScoreStore.setState({
+      players: [
+        { playerId: 'p1', name: 'Alice', score: 1000, combo: 0, rank: 1 },
+        { playerId: 'p2', name: 'Bob', score: 800, combo: 0, rank: 2 },
+      ],
+      combo: 0,
+      rank: ['p1', 'p2'],
+    })
+  })
+
+  afterEach(() => {
+    useAppPreferencesStore.setState({ muteEffectsWhileSinging: false })
+  })
+
+  it('chimes when the lead changes hands', () => {
+    renderHook(() => useDuelLeadTracker('p1', 'p2'))
+    overtake()
+    expect(play).toHaveBeenCalledWith('uiBing')
+  })
+
+  it('stays silent while "mute effects while singing" is on', () => {
+    useAppPreferencesStore.setState({ muteEffectsWhileSinging: true })
+    renderHook(() => useDuelLeadTracker('p1', 'p2'))
+    overtake()
+    expect(play).not.toHaveBeenCalled()
   })
 })

@@ -6,7 +6,7 @@ import { DEFAULT_MIXER_VOLUMES, useAppPreferencesStore } from '../appPreferences
 import { t } from '../../i18n'
 
 afterEach(() => {
-  useAppPreferencesStore.setState({ mixer: { ...DEFAULT_MIXER_VOLUMES }, menuMusicMode: 'library' })
+  useAppPreferencesStore.setState({ mixer: { ...DEFAULT_MIXER_VOLUMES }, menuMusicMode: 'library', muteEffectsWhileSinging: false })
 })
 
 describe('SettingsVolumePanel', () => {
@@ -39,6 +39,25 @@ describe('SettingsVolumePanel', () => {
       expect(description).not.toMatch(/\u2014/)
       expect(description.split('. ').length).toBe(1)
     }
+  })
+
+  describe('mute effects while singing', () => {
+    it('sits directly under the Effects slider and is off by default', () => {
+      render(<SettingsVolumePanel />)
+      const toggle = screen.getByRole('checkbox', { name: 'Mute effects while singing' })
+      expect(toggle).not.toBeChecked()
+
+      const effects = screen.getByTestId('settings-volume-effects')
+      const menuMusic = screen.getByTestId('settings-volume-menuMusic')
+      expect(effects.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(toggle.compareDocumentPosition(menuMusic) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('writes the switch to the preferences store', () => {
+      render(<SettingsVolumePanel />)
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Mute effects while singing' }))
+      expect(useAppPreferencesStore.getState().muteEffectsWhileSinging).toBe(true)
+    })
   })
 
   describe('menu music source', () => {

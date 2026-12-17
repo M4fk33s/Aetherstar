@@ -20,6 +20,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A setting (Settings > Graphics > Live ranking) to show the ranking along the bottom of the
   screen instead of the right-hand side. At the bottom, the lanes stretch across the width the
   ranking used to take.
+- A switch under the Effects slider (Settings > Audio & Mics > Volume), "Mute effects while singing",
+  that silences the hit sounds (and the duel lead-change chime) during a song. Menus, the countdown
+  and the results keep their sounds. Off by default; useful for telling whether the sound effects
+  are the cause of a stutter.
 - A "Group by artist" checkbox on the song selection page: songs are clustered under a heading
   per artist. The choice is remembered.
 - On the player selection screen, the label above a picked player now reads "Player 1" (and so

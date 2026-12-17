@@ -49,6 +49,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   language: null,
   menuMusicMode: 'library',
   rankingPlacement: 'topRight',
+  muteEffectsWhileSinging: false,
   groupSongsByArtist: false,
   micLinkHoldSeconds: MIC_LINK_HOLD_DEFAULT_SECONDS,
   micLinkConfidence: MIC_LINK_CONFIDENCE_DEFAULT,
@@ -80,6 +81,8 @@ interface AppPreferencesState extends AppPreferences {
   setMenuMusicMode: (mode: MenuMusicMode) => void
   /** Where the live ranking shows while singing. An unknown value is ignored. */
   setRankingPlacement: (placement: RankingPlacement) => void
+  /** Silence the hit sounds and other effects that play while singing. Anything but a boolean is ignored. */
+  setMuteEffectsWhileSinging: (muted: boolean) => void
   /** The song-selection "Group by artist" box. */
   setGroupSongsByArtist: (grouped: boolean) => void
   /** How long a note has to be held to link a microphone, in seconds. Clamped to the allowed range. */
@@ -117,6 +120,10 @@ function readPersisted(): AppPreferences {
       language: sanitizeLanguage(parsed.language),
       menuMusicMode: sanitizeMenuMusicMode(parsed.menuMusicMode),
       rankingPlacement: sanitizeRankingPlacement(parsed.rankingPlacement),
+      muteEffectsWhileSinging:
+        typeof parsed.muteEffectsWhileSinging === 'boolean'
+          ? parsed.muteEffectsWhileSinging
+          : DEFAULT_PREFERENCES.muteEffectsWhileSinging,
       groupSongsByArtist:
         typeof parsed.groupSongsByArtist === 'boolean' ? parsed.groupSongsByArtist : DEFAULT_PREFERENCES.groupSongsByArtist,
       micLinkHoldSeconds: sanitizeMicLinkHoldSeconds(parsed.micLinkHoldSeconds),
@@ -145,6 +152,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       language,
       menuMusicMode,
       rankingPlacement,
+      muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
       micLinkConfidence,
@@ -156,6 +164,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       language,
       menuMusicMode,
       rankingPlacement,
+      muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
       micLinkConfidence,
@@ -188,6 +197,10 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
     setRankingPlacement: (placement) => {
       if (!RANKING_PLACEMENTS.includes(placement) || get().rankingPlacement === placement) return
       update({ rankingPlacement: placement })
+    },
+    setMuteEffectsWhileSinging: (muted) => {
+      if (typeof muted !== 'boolean' || get().muteEffectsWhileSinging === muted) return
+      update({ muteEffectsWhileSinging: muted })
     },
     setGroupSongsByArtist: (grouped) => {
       if (typeof grouped !== 'boolean' || get().groupSongsByArtist === grouped) return

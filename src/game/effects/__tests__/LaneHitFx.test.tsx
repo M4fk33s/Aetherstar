@@ -10,6 +10,7 @@ import { hitSfxGate } from '../hitSfxGate'
 import { useHitStore } from '../../state/useHitStore'
 import { useScoreStore } from '../../state/useScoreStore'
 import { useSfx } from '../../../audio/useSfx'
+import { useAppPreferencesStore } from '../../../settings/appPreferencesStore'
 
 const mocks = vi.hoisted(() => ({ reducedMotion: false }))
 
@@ -61,6 +62,7 @@ describe('LaneHitFx', () => {
   afterEach(() => {
     vi.useRealTimers()
     resetNoteKinds()
+    useAppPreferencesStore.setState({ muteEffectsWhileSinging: false })
   })
 
   it('mounts its whole pool up front and shows nothing until a note is judged', () => {
@@ -326,6 +328,25 @@ describe('LaneHitFx', () => {
     it('plays the tier\'s own feedback sound', () => {
       renderLane()
       record(hit({ tier: 'good' }))
+      expect(play).toHaveBeenCalledWith('hitGood')
+    })
+
+    it('plays nothing while "mute effects while singing" is on, but still shows the hit', () => {
+      useAppPreferencesStore.setState({ muteEffectsWhileSinging: true })
+      renderLane()
+      record(hit({ tier: 'good' }))
+      expect(play).not.toHaveBeenCalled()
+      expect(firingSlots()).toHaveLength(1)
+    })
+
+    it('applies the switch to the very next hit, without a re-render', () => {
+      renderLane()
+      useAppPreferencesStore.setState({ muteEffectsWhileSinging: true })
+      record(hit({ tier: 'good', t: 1_000 }))
+      expect(play).not.toHaveBeenCalled()
+
+      useAppPreferencesStore.setState({ muteEffectsWhileSinging: false })
+      record(hit({ tier: 'good', noteId: 'n2', t: 2_000 }))
       expect(play).toHaveBeenCalledWith('hitGood')
     })
 

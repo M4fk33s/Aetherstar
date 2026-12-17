@@ -1,4 +1,6 @@
+import { Fragment } from 'react'
 import { GlassSlider } from '../design/primitives/GlassSlider'
+import { GlassToggle } from '../design/primitives/GlassToggle'
 import { GlassButton } from '../design/primitives/GlassButton'
 import { SettingsPanel } from './SettingsGroup'
 import { SettingsRow } from './SettingsRow'
@@ -17,24 +19,41 @@ const MENU_MUSIC_LABEL_KEYS: Record<MenuMusicMode, string> = {
 export function SettingsVolumePanel() {
   const mixer = useAppPreferencesStore((state) => state.mixer)
   const setMixerVolume = useAppPreferencesStore((state) => state.setMixerVolume)
+  const muteEffectsWhileSinging = useAppPreferencesStore((state) => state.muteEffectsWhileSinging)
+  const setMuteEffectsWhileSinging = useAppPreferencesStore((state) => state.setMuteEffectsWhileSinging)
   const t = useT()
 
   return (
     <SettingsPanel title={t('settings.volume.title')} testId="settings-volume-panel">
       {MIXER_ROWS.map(({ channel, labelKey, descriptionKey }) => (
-        <SettingsRow key={channel} label={t(labelKey)} description={t(descriptionKey)}>
-          <GlassSlider
-            label={t('settings.volume.sliderLabel', { channel: t(labelKey) })}
-            data-testid={`settings-volume-${channel}`}
-            className="w-48"
-            value={mixer[channel]}
-            min={0}
-            max={1}
-            step={0.05}
-            valueText={t('common.percent', { value: Math.round(mixer[channel] * 100) })}
-            onChange={(next) => setMixerVolume(channel, next)}
-          />
-        </SettingsRow>
+        <Fragment key={channel}>
+          <SettingsRow label={t(labelKey)} description={t(descriptionKey)}>
+            <GlassSlider
+              label={t('settings.volume.sliderLabel', { channel: t(labelKey) })}
+              data-testid={`settings-volume-${channel}`}
+              className="w-48"
+              value={mixer[channel]}
+              min={0}
+              max={1}
+              step={0.05}
+              valueText={t('common.percent', { value: Math.round(mixer[channel] * 100) })}
+              onChange={(next) => setMixerVolume(channel, next)}
+            />
+          </SettingsRow>
+          {/* Right under the Effects slider: the slider sets how loud the
+              effects are, this sets whether the ones that play while singing
+              play at all. */}
+          {channel === 'effects' ? (
+            <SettingsRow label={t('settings.volume.muteWhileSinging.label')} description={t('settings.volume.muteWhileSinging.description')}>
+              <GlassToggle
+                label={t('settings.volume.muteWhileSinging.label')}
+                data-testid="settings-volume-mute-while-singing"
+                checked={muteEffectsWhileSinging}
+                onChange={setMuteEffectsWhileSinging}
+              />
+            </SettingsRow>
+          ) : null}
+        </Fragment>
       ))}
       {/* Right under the Menu music slider (the last mixer row): the slider
           sets how loud the menu music is, this sets what it is. */}

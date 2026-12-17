@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { useReducedMotion } from 'framer-motion'
 import type { HitEvent, HitTier } from '../../contracts/types'
 import { useSfx } from '../../audio/useSfx'
+import { useAppPreferencesStore } from '../../settings/appPreferencesStore'
 import { useHitStore } from '../state/useHitStore'
 import { PLAYHEAD_OFFSET_PERCENT } from '../lane/LanePanel'
 import { GOLDEN_COLOR, TIER_COLOR } from '../hud/tierColor'
@@ -376,7 +377,13 @@ export function LaneHitFx({ playerId, color, laneHeightPx, resolveNoteY, resolve
     // per-player and has already happened above. A golden note sits at the top
     // of the gate's priority order and plays its own sound *instead of* the
     // tier's, never on top of it.
-    if (hitSfxGate.admit(event.tier, event.t, golden)) playSfx(hitSfxFor(event.tier, golden))
+    //
+    // Settings > Volume > "Mute effects while singing" silences it here, read
+    // from the store at the moment of the hit (no subscription, no render).
+    // The gate still admits, so its timing state stays honest.
+    if (hitSfxGate.admit(event.tier, event.t, golden) && !useAppPreferencesStore.getState().muteEffectsWhileSinging) {
+      playSfx(hitSfxFor(event.tier, golden))
+    }
   }, [])
 
   useEffect(() => {

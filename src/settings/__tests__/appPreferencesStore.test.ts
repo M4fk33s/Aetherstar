@@ -35,6 +35,7 @@ describe('useAppPreferencesStore', () => {
       language: null,
       menuMusicMode: 'library',
       rankingPlacement: 'topRight',
+      muteEffectsWhileSinging: false,
       groupSongsByArtist: false,
       micLinkHoldSeconds: 1.5,
       micLinkConfidence: 0.6,
@@ -90,6 +91,32 @@ describe('useAppPreferencesStore', () => {
 
       useAppPreferencesStore.getState().setRankingPlacement('middle' as never)
       expect(useAppPreferencesStore.getState().rankingPlacement).toBe('topRight')
+    })
+  })
+
+  describe('mute effects while singing', () => {
+    it('is off until someone switches it on', async () => {
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      expect(useAppPreferencesStore.getState().muteEffectsWhileSinging).toBe(false)
+    })
+
+    it('persists a change and reads it back on reload', async () => {
+      const first = await import('../appPreferencesStore')
+      first.useAppPreferencesStore.getState().setMuteEffectsWhileSinging(true)
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).muteEffectsWhileSinging).toBe(true)
+
+      vi.resetModules()
+      const second = await import('../appPreferencesStore')
+      expect(second.useAppPreferencesStore.getState().muteEffectsWhileSinging).toBe(true)
+    })
+
+    it('ignores anything that is not a boolean, stored or set', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ muteEffectsWhileSinging: 'yes' }))
+      const { useAppPreferencesStore } = await import('../appPreferencesStore')
+      expect(useAppPreferencesStore.getState().muteEffectsWhileSinging).toBe(false)
+
+      useAppPreferencesStore.getState().setMuteEffectsWhileSinging(1 as never)
+      expect(useAppPreferencesStore.getState().muteEffectsWhileSinging).toBe(false)
     })
   })
 

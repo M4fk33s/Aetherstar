@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useScoreStore } from '../../game/state/useScoreStore'
 import { useSfx } from '../../audio/useSfx'
+import { useAppPreferencesStore } from '../../settings/appPreferencesStore'
 import type { PlayerScore } from '../../contracts/types'
 
 export interface BattleMetrics {
@@ -44,7 +45,8 @@ export function useDuelLeadTracker(
     if (prevLeaderRef.current && leaderPlayerId !== prevLeaderRef.current) {
       setLeadSwapCount((c) => c + 1)
       setLastLeadSwapTime(Date.now())
-      if (!silent) {
+      // The duel bar only exists while singing, so "mute effects while singing" covers its chime too.
+      if (!silent && !useAppPreferencesStore.getState().muteEffectsWhileSinging) {
         playSfx('uiBing')
       }
     }
