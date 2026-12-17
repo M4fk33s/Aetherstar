@@ -130,7 +130,8 @@ describe('trace settings and config', () => {
   it('covers GC, scheduler, main thread, Blink, compositor, GPU and video, with no duplicates, and deep is a superset', () => {
     const standard = PRESETS.standard.categories
     expect(new Set(standard).size).toBe(standard.length)
-    for (const needed of ['v8', 'cppgc', 'toplevel', 'renderer.scheduler', 'scheduler.long_tasks', 'blink', 'blink.user_timing', 'devtools.timeline', 'cc', 'viz', 'gpu', 'media']) {
+    // And the shader compiles, which is what a "GPU stuck in raster" stall turns out to be.
+    for (const needed of ['v8', 'cppgc', 'toplevel', 'renderer.scheduler', 'scheduler.long_tasks', 'blink', 'blink.user_timing', 'devtools.timeline', 'cc', 'viz', 'gpu', 'media', 'disabled-by-default-skia.shaders']) {
       expect(standard).toContain(needed)
     }
     // The two measured to be huge on their own stay out of the standard set.

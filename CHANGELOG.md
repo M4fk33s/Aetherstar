@@ -43,6 +43,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The trace summary (`node scripts/summarize-trace.cjs`) now also lists what was painted in the 400 ms
+  before each slow frame, with the node and rectangle and a `NEW` flag for regions not painted earlier
+  in the trace, and which layers were rastered. While a trace runs, the game's own marks (hit, sound,
+  note start, line verdict) go into it as `aetherstar:*` user-timing marks, and the summary prints
+  those around each frame.
+- The trace now also records Skia's shader compiles (`disabled-by-default-skia.shaders`, tiny), and
+  `node scripts/summarize-trace.cjs <trace.json>` turns a trace into a screenful per slow frame:
+  what the renderer main thread was doing (or that it was idle), the GPU process's longest task and
+  how much of it was compiling or linking shader programs, shader compiles and cache misses,
+  garbage collection, compositor and video, with a plain-words hint at the likeliest cause.
 - **Chromium trace for slow frames the report cannot explain.** Ctrl+Shift+F10 (desktop app only)
   starts a Chromium trace -- garbage collection, scheduler and main-thread tasks, Blink, compositor,
   GPU, video and audio -- together with a performance recording, and stops both on the next press.

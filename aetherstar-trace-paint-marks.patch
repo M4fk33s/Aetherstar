@@ -1,0 +1,347 @@
+diff -ruN a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md	2026-12-17 12:29:02.270475936 +0000
++++ b/CHANGELOG.md	2026-12-17 12:31:00.985805567 +0000
+@@ -39,6 +39,11 @@
+ 
+ ### Changed
+ 
++- The trace summary (`node scripts/summarize-trace.cjs`) now also lists what was painted in the 400 ms
++  before each slow frame, with the node and rectangle and a `NEW` flag for regions not painted earlier
++  in the trace, and which layers were rastered. While a trace runs, the game's own marks (hit, sound,
++  note start, line verdict) go into it as `aetherstar:*` user-timing marks, and the summary prints
++  those around each frame.
+ - The trace now also records Skia's shader compiles (`disabled-by-default-skia.shaders`, tiny), and
+   `node scripts/summarize-trace.cjs <trace.json>` turns a trace into a screenful per slow frame:
+   what the renderer main thread was doing (or that it was idle), the GPU process's longest task and
+diff -ruN a/docs/performance-measurement.md b/docs/performance-measurement.md
+--- a/docs/performance-measurement.md	2026-12-17 12:29:02.575591144 +0000
++++ b/docs/performance-measurement.md	2026-12-17 12:31:00.987822743 +0000
+@@ -159,6 +159,15 @@
+ reading of those numbers. The reading is a hint derived from the numbers printed
+ beside it.
+ 
++Under each slow frame it also lists **what was painted** in the 400 ms before
++(`--paint <ms>` changes that): Blink's `Paint` events carry the node (tag, id,
++class) and the rectangle, and a region that had not been painted earlier in the
++trace is marked `NEW` -- the place where something appeared for the first time.
++While a trace runs, the game's own marks go into it too (`aetherstar:hit:good`,
++`aetherstar:sfx:hitGood`, `aetherstar:pitch:onset`, `aetherstar:line-rating:*`),
++so the summary also prints `page marks: hit:awful -119ms, ... hit:good +72ms`
++around each frame, and you can search for them in Perfetto.
++
+ A pattern worth knowing, from a real trace of this game: the renderer main
+ thread shows a **gap** of the frame's length (nothing running), while
+ `CrGpuMain` sits in **one** task of the same length --
+diff -ruN a/electron/diagnostics/__tests__/trace-summary.test.cjs b/electron/diagnostics/__tests__/trace-summary.test.cjs
+--- a/electron/diagnostics/__tests__/trace-summary.test.cjs	2026-12-17 12:29:03.190046017 +0000
++++ b/electron/diagnostics/__tests__/trace-summary.test.cjs	2026-12-17 12:31:00.989356716 +0000
+@@ -160,3 +160,71 @@
+     expect(text).toMatch(/=> The GPU process sat in one 90 ms task, 60 ms of it compiling or linking shader programs/)
+   })
+ })
++
++describe('what was painted, and the page marks, around a slow frame', () => {
++  const paint = (ts, rect, layerId = 13, nodeName = 'DIV') => ({
++    ph: 'X',
++    ...RENDERER,
++    ts,
++    dur: 300,
++    name: 'Paint',
++    cat: 'devtools.timeline',
++    args: { data: { clip: [rect.x, rect.y, rect.x + rect.w, rect.y, rect.x + rect.w, rect.y + rect.h, rect.x, rect.y + rect.h], layerId, nodeId: 7, nodeName } },
++  })
++  const mark = (ts, name) => ({ ph: 'R', ...RENDERER, ts, name, cat: 'blink.user_timing' })
++
++  it('flags a rectangle that had not been painted earlier in the trace, and lists it first', () => {
++    const lane = { x: 0, y: 600, w: 1200, h: 200 }
++    const spark = { x: 480, y: 640, w: 96, h: 96 }
++    const events = [
++      ...meta,
++      paint(100_000, lane), // painted long before, again just before the frame
++      paint(700_000, lane),
++      paint(900_000, spark, 21), // first appearance, inside the 400 ms before the frame
++      paint(1_000_500, lane),
++      x(GPU, 985_000, 90_000, 'ThreadControllerImpl::RunTask'),
++      x(GPU, 1_010_000, 60_000, 'shader_compile', 'disabled-by-default-skia.shaders'),
++      ...severe(...FRAME),
++    ]
++    const frame = summarizeTrace(events).severeFrames[0]
++    expect(frame.painted.paints).toBe(3)
++    expect(frame.painted.newRegions).toBe(1)
++    expect(frame.painted.regions[0]).toMatchObject({ layer: 21, x: 480, y: 640, w: 96, h: 96, newInWindow: true, count: 1 })
++    expect(frame.painted.regions[1]).toMatchObject({ layer: 13, w: 1200, h: 200, newInWindow: false, count: 2 })
++    expect(frame.hints.join(' ')).toMatch(/painted for the first time in this trace in the 400 ms before: 96x96 at \(480, 640\) on layer 21/)
++    const text = formatSummary(summarizeTrace(events))
++    expect(text).toMatch(/NEW layer 21 96x96 at \(480, 640\)/)
++  })
++
++  it('widens or narrows the look-back with paintBefore', () => {
++    const events = [...meta, paint(900_000, { x: 1, y: 2, w: 3, h: 4 }), ...severe(...FRAME)]
++    expect(summarizeTrace(events, { paintBefore: 400 }).severeFrames[0].painted.paints).toBe(1)
++    expect(summarizeTrace(events, { paintBefore: 50 }).severeFrames[0].painted.paints).toBe(0)
++  })
++
++  it('lists the page marks around the frame with their offsets, and which layers were rastered', () => {
++    const events = [
++      ...meta,
++      mark(681_000, 'aetherstar:hit:awful'),
++      mark(900_000, 'aetherstar:sfx:hitBad'),
++      mark(1_072_000, 'aetherstar:hit:good'),
++      mark(5_000_000, 'aetherstar:hit:epic'), // far away
++      { ph: 'X', ...RENDERER, ts: 950_000, dur: 400, name: 'RasterTask', cat: 'cc', args: { tileData: { layerId: 13 } } },
++      { ph: 'X', ...RENDERER, ts: 960_000, dur: 600, name: 'RasterTask', cat: 'cc', args: { tileData: { layerId: 13 } } },
++      { ph: 'X', ...RENDERER, ts: 970_000, dur: 100, name: 'RasterTask', cat: 'cc', args: { tileData: { layerId: 4 } } },
++      ...severe(...FRAME),
++    ]
++    const frame = summarizeTrace(events).severeFrames[0]
++    expect(frame.pageMarks).toEqual(['hit:awful -319ms', 'sfx:hitBad -100ms', 'hit:good +72ms'])
++    expect(frame.rasterLayers).toEqual([
++      { layer: 13, tasks: 2, ms: 1 },
++      { layer: 4, tasks: 1, ms: 0.1 },
++    ])
++    expect(formatSummary(summarizeTrace(events))).toMatch(/page marks: hit:awful -319ms, sfx:hitBad -100ms, hit:good \+72ms/)
++  })
++
++  it('copes with paints that have no rectangle', () => {
++    const events = [...meta, { ph: 'X', ...RENDERER, ts: 950_000, dur: 10, name: 'Paint', args: { data: {} } }, ...severe(...FRAME)]
++    expect(summarizeTrace(events).severeFrames[0].painted).toMatchObject({ paints: 0, newRegions: 0, regions: [] })
++  })
++})
+diff -ruN a/electron/diagnostics/trace-summary.cjs b/electron/diagnostics/trace-summary.cjs
+--- a/electron/diagnostics/trace-summary.cjs	2026-12-17 12:29:03.190574731 +0000
++++ b/electron/diagnostics/trace-summary.cjs	2026-12-17 12:31:00.989433555 +0000
+@@ -11,7 +11,12 @@
+ // cause. The hint is a hint: it is derived from the numbers printed under it, and
+ // those are the evidence.
+ //
+-//   node scripts/summarize-trace.cjs <trace.json> [--before 100] [--after 50] [--json]
++// Besides the threads it lists what was *painted* shortly before each slow frame (Blink's `Paint` events
++// carry the on-screen rectangle and the compositor layer) and which regions had not been painted earlier in the
++// trace -- a first-time effect shows up there as a rectangle where something new appeared -- and the page's own
++// marks (`aetherstar:hit:good`, `aetherstar:sfx:hitGood`, ...) around the frame.
++//
++//   node scripts/summarize-trace.cjs <trace.json> [--before 100] [--after 50] [--paint 400] [--json]
+ 'use strict'
+ 
+ const SEVERE_FRAME = 'aetherstar:severe-frame'
+@@ -132,7 +137,34 @@
+   return chain
+ }
+ 
+-function summarizeTrace(trace, { before = 100, after = 50, top = 5 } = {}) {
++/** The on-screen rectangle of a Paint event's clip quad, or null. */
++function clipRect(args) {
++  const clip = args && args.data && args.data.clip
++  if (!Array.isArray(clip) || clip.length < 8) return null
++  const xs = [clip[0], clip[2], clip[4], clip[6]]
++  const ys = [clip[1], clip[3], clip[5], clip[7]]
++  const x = Math.min(...xs)
++  const y = Math.min(...ys)
++  return { x: Math.round(x), y: Math.round(y), w: Math.round(Math.max(...xs) - x), h: Math.round(Math.max(...ys) - y) }
++}
++
++/** Paint events with a rectangle, and when each region (layer + rectangle) was first painted in the trace. */
++function indexPaints(slices) {
++  const paints = []
++  const firstSeen = new Map()
++  for (const s of slices) {
++    if (s.name !== 'Paint') continue
++    const rect = clipRect(s.args)
++    if (!rect) continue
++    const layerId = s.args.data.layerId
++    const key = `${layerId}|${rect.x},${rect.y},${rect.w},${rect.h}`
++    paints.push({ ts: s.ts, dur: s.dur, key, layerId, rect, nodeName: s.args.data.nodeName })
++    if (!firstSeen.has(key) || s.ts < firstSeen.get(key)) firstSeen.set(key, s.ts)
++  }
++  return { paints, firstSeen }
++}
++
++function summarizeTrace(trace, { before = 100, after = 50, top = 5, paintBefore = 400 } = {}) {
+   const events = Array.isArray(trace) ? trace : trace.traceEvents || []
+   const { slices, async, threadNames, processNames } = collectSlices(events)
+   const byThread = indexThreads(slices)
+@@ -149,6 +181,8 @@
+ 
+   const frames = severeFrames(events, async)
+   const marks = pageMarks(events)
++  const { paints, firstSeen } = indexPaints(slices)
++  const rasterTasks = slices.filter((s) => s.name === 'RasterTask' && s.args && s.args.tileData)
+ 
+   const out = {
+     trace: {
+@@ -241,6 +275,47 @@
+       displayCompositor: { drawAndSwapMaxMs: drawAndSwap.length ? ms(Math.max(...drawAndSwap.map((s) => s.dur))) : 0 },
+       video: { decodeMaxMs: decode.length ? ms(Math.max(...decode.map((s) => s.dur))) : 0 },
+     }
++    // What was painted just before and during the frame, new regions first.
++    const paintFrom = frame.start - paintBefore * 1000
++    const inWindow = paints.filter((p) => p.ts >= paintFrom && p.ts <= frame.end)
++    const groups = new Map()
++    for (const p of inWindow) {
++      const group = groups.get(p.key) || { layerId: p.layerId, rect: p.rect, nodeName: p.nodeName, count: 0, ms: 0, firstAtMs: ms(firstSeen.get(p.key) - traceStart) }
++      group.count += 1
++      group.ms += p.dur
++      groups.set(p.key, group)
++    }
++    const regions = [...groups.values()].map((g) => ({
++      layer: g.layerId,
++      ...g.rect,
++      node: g.nodeName,
++      count: g.count,
++      ms: ms(g.ms),
++      firstPaintedAtMs: g.firstAtMs,
++      // Not painted before the window opened: something appeared here.
++      newInWindow: firstSeen.get(`${g.layerId}|${g.rect.x},${g.rect.y},${g.rect.w},${g.rect.h}`) >= paintFrom,
++    }))
++    // New first; then the bigger ones. An unbounded clip (a root layer painted "everywhere") must not outrank real regions.
++    const area = (r) => Math.min(r.w * r.h, 4_000_000)
++    regions.sort((a, b) => Number(b.newInWindow) - Number(a.newInWindow) || area(b) - area(a))
++    detail.painted = { windowMs: paintBefore, paints: inWindow.length, regions: regions.slice(0, 8), newRegions: regions.filter((r) => r.newInWindow).length }
++
++    const rasterByLayer = new Map()
++    for (const t of rasterTasks) {
++      if (t.ts < paintFrom || t.ts > frame.end) continue
++      const layer = t.args.tileData.layerId
++      const entry = rasterByLayer.get(layer) || { layer, tasks: 0, ms: 0 }
++      entry.tasks += 1
++      entry.ms += t.dur
++      rasterByLayer.set(layer, entry)
++    }
++    detail.rasterLayers = [...rasterByLayer.values()].sort((a, b) => b.tasks - a.tasks).slice(0, 6).map((e) => ({ layer: e.layer, tasks: e.tasks, ms: ms(e.ms) }))
++
++    // The page's own marks around it (hit, sound, note start...), offsets from the frame's start.
++    detail.pageMarks = marks
++      .filter((m) => m.ts >= paintFrom && m.ts <= frame.end + 100_000)
++      .map((m) => `${m.name.slice('aetherstar:'.length)} ${m.ts >= frame.start ? '+' : ''}${Math.round((m.ts - frame.start) / 1000)}ms`)
++
+     detail.hints = hintsFor(detail, span / 1000)
+     out.severeFrames.push(detail)
+   }
+@@ -278,6 +353,14 @@
+       hints.push(`The renderer main thread was busy: one ${task.ms} ms task (${task.chain.join(' > ') || task.name}).`)
+     }
+   }
++  if (frame.painted && frame.painted.newRegions > 0 && (compileMs > 0 || (gpuTask && gpuTask.ms >= 30))) {
++    const first = frame.painted.regions.filter((r) => r.newInWindow).slice(0, 3)
++    hints.push(
++      `Regions painted for the first time in this trace in the ${frame.painted.windowMs} ms before: ` +
++        first.map((r) => `${r.w}x${r.h} at (${r.x}, ${r.y}) on layer ${r.layer}`).join('; ') +
++        '. Compare with where the lane, the hit word, the spark and the score cards are on screen.',
++    )
++  }
+   if (frame.video.decodeMaxMs >= 30) hints.push(`A video decode took ${frame.video.decodeMaxMs} ms.`)
+   if (hints.length === 0) hints.push('No single cause stands out in the numbers; send the trace.')
+   return hints
+@@ -307,6 +390,13 @@
+     lines.push(`  shader compiles near the frame: ${frame.shaderCompiles.count} (${frame.shaderCompiles.totalMs} ms)`)
+     lines.push(`  gc near the frame: ${frame.gc.length ? frame.gc.map((g2) => `${g2.name} ${g2.ms}ms`).join(', ') : 'none'}`)
+     lines.push(`  display compositor DrawAndSwap max ${frame.displayCompositor.drawAndSwapMaxMs} ms; video decode max ${frame.video.decodeMaxMs} ms`)
++    if (frame.pageMarks.length) lines.push(`  page marks: ${frame.pageMarks.join(', ')}`)
++    const painted = frame.painted
++    lines.push(`  painted in the ${painted.windowMs} ms before/during: ${painted.paints} paint(s), ${painted.newRegions} region(s) new to the trace`)
++    for (const r of painted.regions.slice(0, 5)) {
++      lines.push(`    ${r.newInWindow ? 'NEW ' : '    '}layer ${r.layer} ${r.w}x${r.h} at (${r.x}, ${r.y}) x${r.count}, ${r.ms} ms${r.node ? ` <${String(r.node).toLowerCase()}>` : ''}`)
++    }
++    if (frame.rasterLayers.length) lines.push(`  raster tasks by layer: ${frame.rasterLayers.map((l) => `${l.layer} x${l.tasks}`).join(', ')}`)
+     for (const hint of frame.hints) lines.push(`  => ${hint}`)
+   }
+   return lines.join('\n')
+diff -ruN a/scripts/summarize-trace.cjs b/scripts/summarize-trace.cjs
+--- a/scripts/summarize-trace.cjs	2026-12-17 12:29:03.506239790 +0000
++++ b/scripts/summarize-trace.cjs	2026-12-17 12:31:00.992161876 +0000
+@@ -2,7 +2,7 @@
+ // Summarises a trace written by Ctrl+Shift+F10: what every thread was doing around each
+ // slow frame the page saw. See electron/diagnostics/trace-summary.cjs.
+ //
+-//   node scripts/summarize-trace.cjs <trace.json> [--before 100] [--after 50] [--json]
++//   node scripts/summarize-trace.cjs <trace.json> [--before 100] [--after 50] [--paint 400] [--json]
+ 'use strict'
+ 
+ const fs = require('node:fs')
+@@ -16,7 +16,7 @@
+     return at >= 0 && /^\d+$/.test(args[at + 1] || '') ? Number(args[at + 1]) : fallback
+   }
+   if (!file) {
+-    console.error('usage: node scripts/summarize-trace.cjs <trace.json> [--before 100] [--after 50] [--json]')
++    console.error('usage: node scripts/summarize-trace.cjs <trace.json> [--before 100] [--after 50] [--paint 400] [--json]')
+     return 2
+   }
+   let trace
+@@ -26,7 +26,7 @@
+     console.error(`Could not read ${file}: ${error.message}`)
+     return 1
+   }
+-  const summary = summarizeTrace(trace, { before: flag('before', 100), after: flag('after', 50) })
++  const summary = summarizeTrace(trace, { before: flag('before', 100), after: flag('after', 50), paintBefore: flag('paint', 400) })
+   console.log(args.includes('--json') ? JSON.stringify(summary, null, 2) : formatSummary(summary))
+   return 0
+ }
+diff -ruN a/src/perf/__tests__/perfMarks.test.ts b/src/perf/__tests__/perfMarks.test.ts
+--- a/src/perf/__tests__/perfMarks.test.ts	2026-12-17 12:29:04.052469026 +0000
++++ b/src/perf/__tests__/perfMarks.test.ts	2026-12-17 12:31:00.996370874 +0000
+@@ -1,5 +1,6 @@
+-import { describe, expect, it, afterEach } from 'vitest'
++import { describe, expect, it, afterEach, vi } from 'vitest'
+ import { perfMark, readPerfMarks, setPerfMarksRecording } from '../perfMarks'
++import * as traceClient from '../traceClient'
+ 
+ describe('perfMarks', () => {
+   afterEach(() => setPerfMarksRecording(false))
+@@ -32,4 +33,29 @@
+     expect(marks[0].name).toBe('m100')
+     expect(marks[399].name).toBe('m499')
+   })
++
++  it('also puts each mark into a Chromium trace while one is recording, and only then', () => {
++    const marked: string[] = []
++    vi.spyOn(performance, 'mark').mockImplementation((name) => {
++      marked.push(name)
++      return {} as PerformanceMark
++    })
++    const tracing = vi.spyOn(traceClient, 'isTracing')
++
++    setPerfMarksRecording(true)
++    tracing.mockReturnValue(false)
++    perfMark('hit:good')
++    expect(marked).toEqual([])
++
++    tracing.mockReturnValue(true)
++    perfMark('sfx:hitGood')
++    expect(marked).toEqual(['aetherstar:sfx:hitGood'])
++    expect(readPerfMarks().map((mark) => mark.name)).toEqual(['hit:good', 'sfx:hitGood'])
++
++    // A recording off means nothing at all, trace or not.
++    setPerfMarksRecording(false)
++    perfMark('hit:epic')
++    expect(marked).toEqual(['aetherstar:sfx:hitGood'])
++    vi.restoreAllMocks()
++  })
+ })
+diff -ruN a/src/perf/perfMarks.ts b/src/perf/perfMarks.ts
+--- a/src/perf/perfMarks.ts	2026-12-17 12:29:03.890682868 +0000
++++ b/src/perf/perfMarks.ts	2026-12-17 12:31:00.996280345 +0000
+@@ -8,6 +8,8 @@
+  *
+  * Off -- which is nearly always -- `perfMark` is one boolean test.
+  */
++import { isTracing } from './traceClient'
++
+ export interface PerfMark {
+   /** `performance.now()` when it happened. */
+   t: number
+@@ -28,6 +30,15 @@
+   if (!recording) return
+   marks.push({ t: performance.now(), name })
+   if (marks.length > MAX_MARKS) marks.splice(0, marks.length - MAX_MARKS)
++  // While a Chromium trace runs the same moments go into it, so a slow frame in the trace can be
++  // read against what the game had just done (`aetherstar:hit:good`, `aetherstar:sfx:hitGood`, ...).
++  if (isTracing()) {
++    try {
++      performance.mark(`aetherstar:${name}`)
++    } catch {
++      // A mark is never a reason to fail.
++    }
++  }
+ }
+ 
+ export function readPerfMarks(): PerfMark[] {

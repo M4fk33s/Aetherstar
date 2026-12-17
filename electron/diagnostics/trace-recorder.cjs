@@ -49,7 +49,7 @@ const ENV = {
  * Size, measured on a 1080p VP9 video + WebGL/canvas page: `toplevel` (every
  * task of every thread) is the biggest honest cost at ~1.3 MB/s of JSON;
  * `cc`, `viz`, `gpu` and `graphics.pipeline` are a few hundred KB/s each; the
- * rest is small. `disabled-by-default-v8.gc` was 14 MB in 3 seconds on an
+ * rest is small (`disabled-by-default-skia.shaders` was 156 events for 14 compiles). `disabled-by-default-v8.gc` was 14 MB in 3 seconds on an
  * allocation-heavy test page and `disabled-by-default-devtools.timeline.frame`
  * 16 MB, so neither is in the standard preset.
  */
@@ -77,6 +77,9 @@ const PRESETS = {
       'gpu',
       'gpu.angle',
       'graphics.pipeline',
+      // Skia's shader compiles (shader_compile, cache_miss, driver_link_program): tiny, and the answer to "the GPU
+      // process was stuck for 60 ms in raster" -- a new effect painted for the first time compiles its program then.
+      'disabled-by-default-skia.shaders',
       // Video decoding and presentation, and audio.
       'media',
       'audio',

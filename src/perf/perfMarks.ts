@@ -8,6 +8,8 @@
  *
  * Off -- which is nearly always -- `perfMark` is one boolean test.
  */
+import { isTracing } from './traceClient'
+
 export interface PerfMark {
   /** `performance.now()` when it happened. */
   t: number
@@ -28,6 +30,15 @@ export function perfMark(name: string): void {
   if (!recording) return
   marks.push({ t: performance.now(), name })
   if (marks.length > MAX_MARKS) marks.splice(0, marks.length - MAX_MARKS)
+  // While a Chromium trace runs the same moments go into it, so a slow frame in the trace can be
+  // read against what the game had just done (`aetherstar:hit:good`, `aetherstar:sfx:hitGood`, ...).
+  if (isTracing()) {
+    try {
+      performance.mark(`aetherstar:${name}`)
+    } catch {
+      // A mark is never a reason to fail.
+    }
+  }
 }
 
 export function readPerfMarks(): PerfMark[] {

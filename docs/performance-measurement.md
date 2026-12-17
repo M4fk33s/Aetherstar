@@ -141,6 +141,45 @@ The eight newest traces are kept; older ones are deleted. A trace nobody stopped
 is stopped and saved by itself after five minutes, and one still running at quit
 is saved first.
 
+### Summarising it (recommended first)
+
+A trace is tens of MB. Run the summary instead of reading it by hand, and send
+its output (a screenful per slow frame) rather than the file:
+
+```
+node scripts/summarize-trace.cjs "%APPDATA%\\aetherstar\\traces\\aetherstar-trace-<stamp>.json"
+```
+
+(`--json` for machine-readable output; `--before`/`--after` widen the window
+around each frame, in ms.) For every `aetherstar:severe-frame` it prints what
+the renderer main thread was doing (or that it was idle, and for how much of the
+frame), the GPU process's longest task and how much of it was compiling or
+linking shader programs, Skia's shader compiles and cache misses, garbage
+collection, the display compositor and video decoding, and a plain-words
+reading of those numbers. The reading is a hint derived from the numbers printed
+beside it.
+
+Under each slow frame it also lists **what was painted** in the 400 ms before
+(`--paint <ms>` changes that): Blink's `Paint` events carry the node (tag, id,
+class) and the rectangle, and a region that had not been painted earlier in the
+trace is marked `NEW` -- the place where something appeared for the first time.
+While a trace runs, the game's own marks go into it too (`aetherstar:hit:good`,
+`aetherstar:sfx:hitGood`, `aetherstar:pitch:onset`, `aetherstar:line-rating:*`),
+so the summary also prints `page marks: hit:awful -119ms, ... hit:good +72ms`
+around each frame, and you can search for them in Perfetto.
+
+A pattern worth knowing, from a real trace of this game: the renderer main
+thread shows a **gap** of the frame's length (nothing running), while
+`CrGpuMain` sits in **one** task of the same length --
+`...CommandBufferService::PutChanged > RasterDecoderImpl::DoEndRasterCHROMIUM`
+-- with `Program::MainLinkLoadEvent::wait` slices under it. The page did nothing
+wrong: something was painted for the first time, the GPU process compiled its
+shader programs while rasterising it, and the compositor (and so the main
+thread, which waits for it) stood still. In the summary that is the "compiling
+or linking shader programs" hint, and `shader_compile` / `cache_miss` events
+at the same moment confirm it; the list of compile times beside the
+`aetherstar:severe-frame` times shows *which moment* of the song it was.
+
 ### Reading it
 
 Open the `.json` in <https://ui.perfetto.dev> (Open trace file), or in
@@ -180,6 +219,7 @@ had to leave out, because Chromium accepts a misspelt name without complaint).
 | V8 / garbage collection / JS | `v8`, `v8.execute`, `cppgc` |
 | Blink and rendering | `blink`, `blink.user_timing` (our marks), `devtools.timeline` |
 | Compositor and GPU | `cc`, `viz`, `gpu`, `gpu.angle`, `graphics.pipeline` |
+| GPU shader compiles | `disabled-by-default-skia.shaders` (`shader_compile`, `cache_miss`, `driver_link_program`; a few hundred events) |
 | Video and audio | `media`, `audio`, `webaudio` |
 
 Measured on a 1080p VP9 video plus WebGL/canvas page, `toplevel` is the largest

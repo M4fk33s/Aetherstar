@@ -39,6 +39,7 @@
     "dist:linux": "npm run build && electron-builder --linux",
     "lint": "eslint .",
     "test": "vitest run",
+    "trace:summary": "node scripts/summarize-trace.cjs",
     "typecheck": "tsc --noEmit",
     "build:native": "napi build --release --manifest-path native/Cargo.toml --output-dir native",
     "rebuild:electron": "electron-rebuild -f -w better-sqlite3 && node scripts/copy-native-cache.cjs && npm run rebuild:node",
