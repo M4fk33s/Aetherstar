@@ -10,7 +10,7 @@ import { SessionAssign } from '../session/SessionAssign'
 import { SessionPartyDraw } from '../session/SessionPartyDraw'
 import { SessionStarting } from '../session/SessionStarting'
 import { SessionPlay } from '../session/SessionPlay'
-import { SessionResults } from '../session/SessionResults'
+import { SessionResultsEntry } from '../session/medley/SessionResultsEntry'
 import { SessionLeaderboard } from '../session/SessionLeaderboard'
 import { CalibrationScene } from '../calibration/CalibrationScene'
 import { HardwareSetup } from '../multiplayer/HardwareSetup'
@@ -29,7 +29,7 @@ export const SCENE_REGISTRY: Partial<Record<SceneName, ComponentType>> = {
   'session-party-draw': SessionPartyDraw,
   'session-starting': SessionStarting,
   'session-play': SessionPlay,
-  'session-results': SessionResults,
+  'session-results': SessionResultsEntry,
   'session-leaderboard': SessionLeaderboard,
   calibration: CalibrationScene,
   'hardware-setup': HardwareSetup,

@@ -42,8 +42,13 @@ export function applyStemFrame(input: {
    * the clock element's volume.
    */
   guideVolume?: number
+  /**
+   * A fade multiplier (Medley mode's song-to-song fades), 0..1. Omitted it is 1,
+   * and the stem is exactly as loud as it always was.
+   */
+  fade?: number
 }): StemFrameState {
-  const { clock, stem, nowMs, state, guideVolume } = input
+  const { clock, stem, nowMs, state, guideVolume, fade = 1 } = input
   const dtMs = state.lastFrameMs === null ? 0 : nowMs - state.lastFrameMs
   const next: StemFrameState = { ...state, lastFrameMs: nowMs }
 
@@ -96,7 +101,8 @@ export function applyStemFrame(input: {
   // guide's own level is the same normalisation through the mixer's guide-vocal
   // channel, so the user's guide-vocal fader actually moves it; without one,
   // the clock's volume stands in.
-  stem.volume = clampVolume(next.gain * (guideVolume ?? clock.volume))
+  // Without a guide level the clock's own volume stands in, and that already carries the fade.
+  stem.volume = clampVolume(next.gain * (guideVolume === undefined ? clock.volume : guideVolume * fade))
 
   return next
 }
@@ -120,8 +126,10 @@ export function useStemAudio(input: {
   enabled: boolean
   /** The guide vocal's level (normalisation x the guide-vocal mixer channel). See applyStemFrame. */
   guideVolume?: number
+  /** Medley mode's fade, read every frame. Absent on every ordinary stage. */
+  fadeGainRef?: { current: number }
 }): void {
-  const { clockRef, stemRef, enabled, guideVolume } = input
+  const { clockRef, stemRef, enabled, guideVolume, fadeGainRef } = input
   const stateRef = useRef<StemFrameState>(INITIAL_STEM_FRAME_STATE)
   // Read by the frame loop and the start-up effect without re-running either.
   const guideVolumeRef = useRef(guideVolume)
@@ -155,15 +163,26 @@ export function useStemAudio(input: {
     // The guide's own level, not 1: the rAF loop would correct this on its
     // first frame anyway, but "its first frame" is up to 16 ms of the guide
     // vocal playing over a normalised backing track at full scale.
-    stem.volume = clampVolume(guideVolumeRef.current ?? clockRef.current?.volume ?? 1)
+    stem.volume = clampVolume(
+      guideVolumeRef.current === undefined
+        ? (clockRef.current?.volume ?? 1)
+        : guideVolumeRef.current * (fadeGainRef?.current ?? 1),
+    )
     logSongLoad('media:stems-active', { stemSrc: stem.currentSrc || stem.src })
-  }, [enabled, stemRef, clockRef])
+  }, [enabled, stemRef, clockRef, fadeGainRef])
 
   useAnimationFrame((nowMs) => {
     if (!enabled) return
     const clock = clockRef.current
     const stem = stemRef.current
     if (!clock || !stem) return
-    stateRef.current = applyStemFrame({ clock, stem, nowMs, state: stateRef.current, guideVolume: guideVolumeRef.current })
+    stateRef.current = applyStemFrame({
+      clock,
+      stem,
+      nowMs,
+      state: stateRef.current,
+      guideVolume: guideVolumeRef.current,
+      fade: fadeGainRef?.current,
+    })
   })
 }

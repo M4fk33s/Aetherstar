@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { LyricLine } from '../LyricLine'
 import type { SongLine } from '../../../contracts/types'
+import { GLOW_BLUR_PX } from '../../../design/glow'
 
 const soloLine: SongLine = {
   part: 'solo',
@@ -89,7 +90,7 @@ describe('LyricLine', () => {
       expect(layer.style.willChange).toBe('transform')
     }
     expect(screen.getByTestId('lyric-active-halo').style.textShadow).toContain('rgba(0,0,0')
-    expect(screen.getByTestId('lyric-active-glow').style.textShadow).toMatch(/^0 0 44px /)
+    expect(screen.getByTestId('lyric-active-glow').style.textShadow).toMatch(new RegExp(`^0 0 ${GLOW_BLUR_PX.wide}px `))
   })
 
   it("colours the words already sung in the singer's colour", () => {

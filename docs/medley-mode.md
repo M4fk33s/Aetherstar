@@ -1,0 +1,59 @@
+# Medley mode
+
+A medley is a few random songs sung back to back, a slice of each, with one score out of 10,000.
+
+## Using it
+
+1. On the song selection page choose **Medley** in the mode switch. It goes straight to the
+   "Who's singing?" screen.
+2. Left: how many songs match the filters (text, and any number of languages: a button per
+   language that lights up while it is on, none on meaning all), and a slider for the time per song
+   (20, 30 or 40 seconds). Right: the medley ranking. Middle: pick the singers as usual.
+3. A medley is **9 songs at 20 s, 6 at 30 s, 4 at 40 s**. Fewer matching songs than that: some are
+   used more than once (as evenly as possible, never twice in a row). Enough songs: none repeats.
+
+## How a medley is cut
+
+Planning lives in `src/session/medley/medleyPlan.ts` (pure; tested in `__tests__/medleyPlan.test.ts`).
+
+| Song | Starts | Ends |
+| --- | --- | --- |
+| first | at 0, with the usual 3-2-1 | at the finished line nearest the time, within 5 s either way |
+| middle | 3 s before a random line | at the finished line nearest `start + time`, within 5 s either way |
+| last | 3 s before the line that leaves about the time before the song's end | where the song ends |
+
+- A cut that interrupts nobody (no other line, in a duet, running across it) beats a nearer one that does.
+- The picture and sound fade out over 3 s from the cut (the song plays on while it fades, but
+  nothing in that stretch is scored) and the next song fades in over 3 s from its start. The last song does
+  not fade out; the first does not fade in.
+- A song too short for its slot is sung from where it can to where it ends. A song that cannot
+  be loaded is skipped and counts for nobody.
+
+## Scoring
+
+Each song's lane is given only the lines of its slice, so the existing scoring plan makes that
+slice worth exactly 10,000 (`buildScoringPlan`). A singer's medley score is the mean of their
+songs' scores (`medleyScore`), so the maximum is always 10,000 however many songs there are.
+Song highscores, play counts and the song results screen are not touched; the medley's scores
+go to `medleyScoreboard.ts` (the renderer's local storage, best 50).
+
+## The results
+
+One bar per singer, side by side, all rising at the same speed from the same moment: song 1's part
+first, then song 2's on top of it, and so on, so a bar's final height is its medley score over 10,000
+and the winner's bar rises longest. The winner stands in the middle, second on their left, third on
+their right, and so on outward (8 6 4 2 1 3 5 7 with eight singers). A singer's initials and total
+appear above their bar once it has risen; each song's score appears in its part of the bar once that
+part has. The numbers are in `medleyBars.ts` (`podiumOrder`, `playerInitials`, `buildPlayerBar`).
+
+## Where it hooks into the rest
+
+- `SessionMode` has a `medley` member; `setMode('medley')` and `startSession('medley')` go to the
+  `assign` phase, and `assignPlayers` draws the songs (`drawMedley` in `sessionStore.ts`) and goes
+  straight to `play` (there is no song-start transition: the first song's own countdown is it).
+- `SessionPlay` renders `MedleyPlay` in that mode, so the pause menu, Back and the background-work
+  pause behave as for any song. Restart in the pause menu restarts the song being sung.
+- `Sing` takes five optional props (`transformChart`, `skipLeadIn`, `controlRef`, `fadeGainRef`,
+  `loadingFallback`) and `Stage` / `StageMedia` / `useStemAudio` one (`fadeGainRef`). Without them
+  nothing runs and nothing changes; the fade is a multiplier on the volume those already set.
+- The `session-results` scene shows `MedleyResults` after a medley (`SessionResultsEntry`).

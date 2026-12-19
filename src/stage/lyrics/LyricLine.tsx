@@ -12,6 +12,7 @@ import {
   lyricFitFontSize,
   lyricLineSpanEm,
 } from './lyricFit'
+import { GLOW_BLUR_PX } from '../../design/glow'
 
 // Pure CSS sizing, no JS measurement: the clamp() sizes are a ceiling, and a
 // line too long for its row is scaled down rather than wrapped (see
@@ -29,7 +30,7 @@ const NEXT_LINE_COLOR = textColor('tertiary')
  * A tight dark halo on every glyph: a hard 2px edge plus a 6px lift. The box is
  * a plain scrim (no backdrop blur over video), so the type carries its own contrast.
  */
-const LYRIC_TEXT_SHADOW = '0 1px 2px rgba(0,0,0,0.9), 0 0 6px rgba(0,0,0,0.7)'
+const LYRIC_TEXT_SHADOW = `0 1px ${GLOW_BLUR_PX.tight}px rgba(0,0,0,0.9), 0 0 ${GLOW_BLUR_PX.tight}px rgba(0,0,0,0.7)`
 
 /**
  * A static, glyph-for-glyph copy of the active syllable that paints only its

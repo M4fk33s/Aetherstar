@@ -9,6 +9,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A Medley mode next to Solo/Duet, Versus and Party (a fourth tab on the song selection page). It
+  opens straight on the "Who's singing?" screen, with the medley's filters on the left (a text
+  filter like the song list's, and a button per song language that lights up when chosen, any number
+  at once), a slider for the time per song (20, 30 or
+  40 seconds) under them, and above them a count of the songs that match. A medley is 9, 6 or 4
+  random songs for 20, 30 or 40 seconds; with fewer matching songs than that some are used more
+  than once, with enough none ever is. The first song starts at the beginning; each later one
+  starts at a random line (three seconds before it, so the fade-in is over when the singing
+  starts) and every song but the last is cut at a finished line within 5 seconds of its time. The
+  picture and the sound fade out over 3 seconds and the next song fades in over 3 seconds; the
+  last song runs to the end of its song, which is the end of the medley. Each song is scored out
+  of 10,000 on the lines that were sung, and the medley is their mean, so the most a singer can
+  score is always 10,000. The results show a bar per singer, all rising together song by song (the winner
+  in the middle, 2nd on the left, 3rd on the right, and so on outward), with each singer's initials above
+  their bar once it has risen and each song's score in its part of the bar. Medley scores are kept in their own ranking, shown to the right of the
+  players on that screen, and not on the songs. See `docs/medley-mode.md`.
 - A performance recorder for measuring a packaged build on the machine it matters on. Press
   Ctrl+Shift+F9 to start and stop; the report (frame-time percentiles and 1% lows, long tasks,
   heap trend, dropped video frames) is copied to the clipboard. Start the app with `--perf-log`
@@ -43,6 +59,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The raster warm-up now also runs when the app starts (`AppRasterWarmUp`, mounted in `App.tsx`), not only
+  when the first song opens: the GPU keeps the shader programs it has built for as long as it lives, but
+  Chromium's on-disk cache only covers part of building them (measured: ANGLE's translations are served
+  from disk after a restart, Skia's own cache is not), so the rest is paid once per launch and now lands on
+  the boot and menu screens. `node scripts/compare-traces.cjs <first-launch.json> <second-launch.json>`
+  compares two launches' shader events.
+- The game's glows now use three blur radii (4, 14 and 32 px, `src/design/glow.ts`) instead of fourteen,
+  because the first-note stalls were the GPU compiling a shader program per radius it met for the first
+  time. The sustain spark's halo and sparks and the pitch tip are radial gradients instead of blurs
+  (the tip was a `filter: drop-shadow()` on the one element that moves every frame), the Excellent and
+  Good note glows share one radius (the tier is spread and strength), and `glowBudget.test.ts` fails
+  on a new radius. Visible differences: the active lyric syllable's glow is 32 px, not 44; a golden
+  note's 32 px, not 26.
+- Fewer long frames at the first notes of a song. A trace showed each slow frame to be the GPU process
+  compiling shader programs (36-61 ms) for something painted for the first time, with the main thread
+  idle. A new one-off warm-up (`src/game/warmup/RasterWarmUp.tsx`) now lights, invisibly and one state
+  per step in the lead-in, what the other warm-ups did not cover: an Excellent, Good, Miss, partial and
+  golden note clear, the live fill, the pitch rule locked on a note, and the active lyric syllable's glow.
+  It runs once per app launch.
 - The trace summary (`node scripts/summarize-trace.cjs`) now also lists what was painted in the 400 ms
   before each slow frame, with the node and rectangle and a `NEW` flag for regions not painted earlier
   in the trace, and which layers were rastered. While a trace runs, the game's own marks (hit, sound,

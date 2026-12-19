@@ -26,6 +26,12 @@ interface StageMediaProps {
   onClockUrlChange?: (url: string | null) => void
   /** Called when all audio clock sources are completely unreadable */
   onFatalError?: () => void
+  /**
+   * Medley mode's fade, 0..1, written by the caller and multiplied into the
+   * song's volume every frame. Absent -- every ordinary stage -- nothing below
+   * runs and the volume is the song's own, exactly as before.
+   */
+  fadeGainRef?: { current: number }
 }
 
 /** Video (or the ambient fallback) behind the glass UI, plus the always-present audio element the timing clock reads from. */
@@ -39,6 +45,7 @@ export function StageMedia({
   playbackStarted = false,
   onClockUrlChange,
   onFatalError,
+  fadeGainRef,
 }: StageMediaProps) {
   const t = useT()
   const { meta } = chart
@@ -129,7 +136,7 @@ export function StageMedia({
   const stemRef = vocalStemRef ?? ownStemRef
   // The guide vocal follows the clock, ducks under a singer who is landing
   // notes, and rides its own mixer channel. Inert unless the plan uses stems.
-  useStemAudio({ clockRef: clockElementRef, stemRef, enabled: plan.usingStems, guideVolume })
+  useStemAudio({ clockRef: clockElementRef, stemRef, enabled: plan.usingStems, guideVolume, fadeGainRef })
   // Read through a ref rather than closed over, so this callback keeps a stable
   // identity. A ref callback whose identity changes is detached and re-attached
   // by React -- old(null), then new(element) -- and the one thing that must
@@ -141,9 +148,9 @@ export function StageMedia({
     (element: HTMLAudioElement | null) => {
       clockElementRef.current = element
       if (audioRef) (audioRef as { current: HTMLAudioElement | null }).current = element
-      if (element) element.volume = songGainRef.current
+      if (element) element.volume = Math.min(1, Math.max(0, songGainRef.current * (fadeGainRef?.current ?? 1)))
     },
-    [audioRef],
+    [audioRef, fadeGainRef],
   )
 
   // The measurement arrives one IPC round trip after mount on a song that has
@@ -153,8 +160,22 @@ export function StageMedia({
   // moment it resolves rather than only at attach time.
   useEffect(() => {
     const element = clockElementRef.current
-    if (element) element.volume = songGain
-  }, [songGain, audioUrl])
+    if (element) element.volume = Math.min(1, Math.max(0, songGain * (fadeGainRef?.current ?? 1)))
+  }, [songGain, audioUrl, fadeGainRef])
+
+  // Medley mode only: the fade moves every frame, so the volume is re-written
+  // every frame while it is wanted. Nothing is scheduled without a fade ref.
+  useEffect(() => {
+    if (!fadeGainRef) return
+    let frame = 0
+    const tick = () => {
+      const element = clockElementRef.current
+      if (element) element.volume = Math.min(1, Math.max(0, songGainRef.current * fadeGainRef.current))
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [fadeGainRef])
 
   // A new song gets a fresh chance at its video and its stems.
   useEffect(() => {

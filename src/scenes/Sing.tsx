@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
+import type { SongChart } from '../contracts/types'
 import { logSongLoad, logSongLoadError } from '../diagnostics/log'
 import { GlassErrorState } from '../design/primitives/GlassErrorState'
 import { useT } from '../i18n'
 import { SongLoadingScreen } from '../session/SongLoadingScreen'
 import { resolveMediaPath } from '../stage/media/resolveMediaPath'
-import { Stage } from '../stage/Stage'
+import { Stage, type StageControl } from '../stage/Stage'
 import { usePauseStore } from '../stage/pause/pauseStore'
 import { useChartLoader } from '../stage/chart/useChartLoader'
 import { MultiplayerGameplay } from '../multiplayer/MultiplayerGameplay'
@@ -16,9 +17,31 @@ interface SingProps {
   chartPath?: string
   assignedPlayerIds?: string[]
   onSongEnded?: () => void
+  /**
+   * Medley mode: the chart to sing is this function of the loaded one (a stretch
+   * of the song), applied after the output-latency offset. Must be stable.
+   */
+  transformChart?: (chart: SongChart) => SongChart
+  /** No 3-2-1 before the first note (a medley song that fades in instead). */
+  skipLeadIn?: boolean
+  /** Position control over the mounted stage (the medley reads its clock to time the fades). */
+  controlRef?: RefObject<StageControl | null>
+  /** The medley's fade (0..1), multiplied into the volume every frame. */
+  fadeGainRef?: { current: number }
+  /** Shown instead of the song-loading card while the chart loads (the medley keeps its screen black). */
+  loadingFallback?: ReactNode
 }
 
-export function Sing({ chartPath, assignedPlayerIds, onSongEnded }: SingProps = {}) {
+export function Sing({
+  chartPath,
+  assignedPlayerIds,
+  onSongEnded,
+  transformChart,
+  skipLeadIn,
+  controlRef,
+  fadeGainRef,
+  loadingFallback,
+}: SingProps = {}) {
   const t = useT()
   const [fixturePath, setFixturePath] = useState<string | null>(null)
   // Restart from the pause menu remounts the stage: fresh media, clock and lanes.
@@ -51,9 +74,12 @@ export function Sing({ chartPath, assignedPlayerIds, onSongEnded }: SingProps = 
   // clock and the judging clock (the same beat position) both pick it up.
   const chart = useMemo(() => {
     if (!loadedChart) return loadedChart
-    if (outputOffsetMs === 0) return loadedChart
-    return { ...loadedChart, meta: { ...loadedChart.meta, gap: loadedChart.meta.gap + outputOffsetMs } }
-  }, [loadedChart, outputOffsetMs])
+    const offsetChart =
+      outputOffsetMs === 0
+        ? loadedChart
+        : { ...loadedChart, meta: { ...loadedChart.meta, gap: loadedChart.meta.gap + outputOffsetMs } }
+    return transformChart ? transformChart(offsetChart) : offsetChart
+  }, [loadedChart, outputOffsetMs, transformChart])
 
   // Logged from an effect so the trace has one line per real state change.
   useEffect(() => {
@@ -77,6 +103,9 @@ export function Sing({ chartPath, assignedPlayerIds, onSongEnded }: SingProps = 
         chart={chart}
         sourceDir={sourceDir}
         onEnded={onSongEnded}
+        skipLeadIn={skipLeadIn}
+        controlRef={controlRef}
+        fadeGainRef={fadeGainRef}
         // Always mounted: gameplay starts the captures its lanes read and
         // reports mic health in each singer's own lane.
         overlay={(clock) => (
@@ -101,6 +130,8 @@ export function Sing({ chartPath, assignedPlayerIds, onSongEnded }: SingProps = 
       />
     )
   }
+
+  if (loadingFallback !== undefined) return <>{loadingFallback}</>
 
   return (
     <SongLoadingScreen

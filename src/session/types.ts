@@ -2,6 +2,7 @@
 import type { LibrarySong } from '../library/types'
 import type { Difficulty } from '../calibration/types'
 import type { LineTally } from '../game/types'
+import type { MedleySeconds } from './medley/medleyPlan'
 
 /**
  * How a night is played.
@@ -10,10 +11,11 @@ import type { LineTally } from '../game/types'
  * - `battle` (shown as "Versus"): two or more singers head to head.
  * - `party`: the roulette that draws songs and singers.
  * - `jukebox`: songs played back to back with video and lyrics, no scoring.
+ * - `medley`: a handful of random songs, a slice of each, one score out of 10,000.
  *
  * The internal names are compared against elsewhere, so they stay as they are.
  */
-export type SessionMode = 'classic' | 'battle' | 'party' | 'jukebox'
+export type SessionMode = 'classic' | 'battle' | 'party' | 'jukebox' | 'medley'
 
 /** i18n keys for the mode labels, shared by every screen that names a mode. */
 export const SESSION_MODE_LABEL_KEYS: Record<SessionMode, string> = {
@@ -21,6 +23,7 @@ export const SESSION_MODE_LABEL_KEYS: Record<SessionMode, string> = {
   battle: 'songSelect.mode.battle',
   party: 'songSelect.mode.party',
   jukebox: 'songSelect.mode.jukebox',
+  medley: 'songSelect.mode.medley',
 }
 
 /** `jukebox` is a song playing in jukebox mode; the jukebox song list is `select`. */
@@ -49,6 +52,30 @@ export interface SessionSongResult {
    * results fall back to the note counts then.
    */
   lineCounts?: LineTally
+}
+
+/** The songs of a medley, drawn when it starts. */
+export interface MedleyPlan {
+  songs: LibrarySong[]
+  seconds: MedleySeconds
+  /** Seeds each song's stretch, so a song restarted from the pause menu is cut the same way. */
+  seed: number
+}
+
+export interface MedleyPlayerResult {
+  playerId: string
+  name: string
+  /** Out of 10,000: the mean of the songs' scores. */
+  total: number
+  /** Per song, in play order; null for a song that never played. */
+  songScores: (number | null)[]
+}
+
+/** How a medley ended, for its results screen. Players best first. */
+export interface MedleyResult {
+  seconds: number
+  songs: { title: string; artist: string }[]
+  players: MedleyPlayerResult[]
 }
 
 export interface RatingResult {
@@ -99,4 +126,8 @@ export interface SessionStoreState {
   jukeboxPlayId: number
   /** Jukebox: the Skip / Back to list menu over the playing song. */
   jukeboxMenuOpen: boolean
+  /** Medley: the songs being sung. Null outside a medley. */
+  medleyPlan: MedleyPlan | null
+  /** Medley: how the last one ended. */
+  medleyResult: MedleyResult | null
 }

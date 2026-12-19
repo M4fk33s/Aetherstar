@@ -149,7 +149,7 @@
   border-radius: 999px;
   background: linear-gradient(90deg, var(--ae-hit-spark, #fff) 0%, #fff 55%, #fff 100%);
   box-shadow:
-    0 0 9px var(--ae-hit-spark, #fff),
+    0 0 4px var(--ae-hit-spark, #fff),
     0 0 0 1px rgba(0, 0, 0, 0.45);
 }
 
@@ -198,11 +198,15 @@
   color: #fff;
   /* Legibility over an arbitrary video frame with no panel behind it: a tight
      dark halo carries the contrast, and the tier's colour is spent on the glow
-     rather than on the glyphs. */
+     rather than on the glyphs. Two radii only, both shared with the rest of the
+     game (design/glow.ts): the tight dark one, and the one standard glow. Tried
+     as a radial-gradient aura behind the word instead: it reads as a visible
+     ellipse rather than a glow that hugs the letters, so the glow stays a
+     text-shadow. */
   text-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.95),
-    0 0 6px rgba(0, 0, 0, 0.8),
-    0 0 22px var(--ae-hit-color, #fff);
+    0 1px 4px rgba(0, 0, 0, 0.95),
+    0 0 4px rgba(0, 0, 0, 0.8),
+    0 0 14px var(--ae-hit-color, #fff);
 }
 
 .ae-hit-combo {
@@ -210,7 +214,7 @@
   font-size: calc(var(--ae-hit-font, 20px) * 0.52);
   line-height: 1.4;
   color: rgba(255, 255, 255, 0.85);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
 }
 
 .ae-hit-slot[data-phase='a'] .ae-hit-word-group {
@@ -623,7 +627,7 @@
 .ae-note[data-cleared]::before {
   opacity: 1;
   transform: scaleX(var(--ae-note-fill, 1));
-  box-shadow: 0 0 16px var(--ae-note-clear);
+  box-shadow: 0 0 14px var(--ae-note-clear);
 }
 
 /* A note that earned *part* of its points gets a bright edge exactly where the
@@ -639,15 +643,18 @@
 }
 
 /* How far the fill glows is the tier, now that the colour is the singer's.
-   An Excellent throws light well past the pill; a Good is lit but contained. */
+   An Excellent throws light well past the pill; a Good is lit but contained.
+   One blur radius for both (design/glow.ts): the tier is the spread and the
+   strength, not another radius -- each radius is a shader program the first
+   clear used to compile. */
 .ae-note[data-cleared='epic']::before {
   box-shadow:
-    0 0 22px var(--ae-note-clear),
+    0 0 14px 3px var(--ae-note-clear),
     inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 .ae-note[data-cleared='good']::before {
   box-shadow:
-    0 0 10px var(--ae-note-clear),
+    0 0 14px color-mix(in srgb, var(--ae-note-clear) 65%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
@@ -663,7 +670,7 @@
   box-shadow:
     inset 0 0 0 2px rgba(255, 255, 255, 0.95),
     0 0 0 1.5px rgba(255, 255, 255, 0.75),
-    0 0 26px var(--ae-note-golden, #fff);
+    0 0 32px var(--ae-note-golden, #fff);
 }
 
 /* A missed note is *un-filled*, dimmed and left behind -- the visual opposite
@@ -822,7 +829,7 @@
 
 .ae-pitch-line {
   box-shadow:
-    0 0 12px var(--ae-pitch-color, #fff),
+    0 0 14px var(--ae-pitch-color, #fff),
     0 0 0 1px rgba(0, 0, 0, 0.35);
 }
 
@@ -832,9 +839,9 @@
    filling in, which does not happen until the note is over. */
 .ae-pitch-line[data-on-pitch='true'] {
   box-shadow:
-    0 0 6px #fff,
-    0 0 18px var(--ae-pitch-color, #fff),
-    0 0 34px var(--ae-pitch-color, #fff),
+    0 0 4px #fff,
+    0 0 14px var(--ae-pitch-color, #fff),
+    0 0 32px var(--ae-pitch-color, #fff),
     0 0 0 1px rgba(0, 0, 0, 0.35);
 }
 
@@ -851,8 +858,28 @@
   opacity: 0.85;
 }
 
-.ae-pitch-arrow {
-  filter: drop-shadow(0 0 6px var(--ae-pitch-color, #fff));
+/* The tip's glow is a radial gradient centred on the triangle, not
+   `filter: drop-shadow()`: a filter is an offscreen pass with a blur program of
+   its own, on the one element that moves every frame. The pseudo-element is
+   positioned from the arrow's padding box, whose origin is the triangle's
+   (base-width, half-height) corner -- so (-5px, 0) is a little inside the middle
+   of it, and the 24px disc is centred there. */
+.ae-pitch-arrow::before {
+  content: '';
+  position: absolute;
+  left: -17px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle closest-side,
+    color-mix(in srgb, var(--ae-pitch-color, #fff) 80%, transparent) 0%,
+    color-mix(in srgb, var(--ae-pitch-color, #fff) 35%, transparent) 55%,
+    transparent 100%
+  );
 }
 
 .ae-pitch-line[data-on-pitch='true'] .ae-pitch-arrow {
@@ -936,11 +963,12 @@
    with the lyrics -- see popupFontPx). */
 .ae-hit-slot[data-golden='true'] .ae-hit-word {
   letter-spacing: 0.01em;
+  /* The hotter halo: the standard glow plus the one wide glow (the golden note's). */
   text-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.95),
-    0 0 6px rgba(0, 0, 0, 0.85),
+    0 1px 4px rgba(0, 0, 0, 0.95),
+    0 0 4px rgba(0, 0, 0, 0.85),
     0 0 14px var(--ae-hit-color, #fff),
-    0 0 34px var(--ae-hit-color, #fff);
+    0 0 32px var(--ae-hit-color, #fff);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1042,14 +1070,33 @@
   height: 22px;
   margin: -11px;
   background: radial-gradient(circle, #fff 22%, var(--ae-note-golden, #ffd66b) 55%, rgba(255, 214, 107, 0) 78%);
-  box-shadow:
-    0 0 18px 4px rgba(255, 214, 107, 0.9),
-    0 0 34px 10px var(--ae-sustain-halo, rgba(255, 214, 107, 0.5));
 }
 
+/* The halo around the core: one radial gradient on a pseudo-element, where there
+   used to be two blurred box-shadows (18px and 34px). A gradient is a fill, so the
+   spark -- the thing that lights at the singer's first note -- compiles no blur
+   program. A smooth falloff over about 24px past the core's edge (stops chosen by
+   rendering it beside the old shadows), still taking the lane's own halo colour. */
+.ae-sustain-core::before {
+  content: '';
+  position: absolute;
+  inset: -24px;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle closest-side,
+    rgba(255, 214, 107, 0.95) 22%,
+    rgba(255, 214, 107, 0.6) 36%,
+    color-mix(in srgb, var(--ae-sustain-halo, rgba(255, 214, 107, 0.5)) 55%, transparent) 52%,
+    color-mix(in srgb, var(--ae-sustain-halo, rgba(255, 214, 107, 0.5)) 18%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+/* The trailing sparks: the glow is in the gradient's falloff, not a blur. */
 .ae-sustain-spark {
-  background: radial-gradient(circle, #fff 30%, var(--ae-note-golden, #ffd66b) 80%);
-  box-shadow: 0 0 8px rgba(255, 214, 107, 0.95);
+  background: radial-gradient(circle, #fff 22%, var(--ae-note-golden, #ffd66b) 52%, rgba(255, 214, 107, 0) 76%);
 }
 
 .ae-sustain[data-on='true'] .ae-sustain-core,

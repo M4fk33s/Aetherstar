@@ -5,6 +5,7 @@ import type { PitchRangeScale } from './pitchRangeScale'
 import { colorWithAlpha } from '../../players/colors'
 import { tokens } from '../../design/tokens'
 import { isGoldenKind } from '../effects/noteKindRegistry'
+import { GLOW_BLUR_PX } from '../../design/glow'
 
 /** Pixels of horizontal scroll per beat unit -- notes scroll right-to-left toward a fixed judgment marker. */
 export const PX_PER_BEAT = 24
@@ -47,8 +48,8 @@ const KIND_BORDER: Record<NoteWithId['kind'], string> = {
  * gold halo -- enough to pick them out of a busy lane, not enough to compete
  * with the hit effects.
  */
-const NOTE_SHADOW = '0 0 0 1px rgba(0,0,0,0.45), 0 2px 6px rgba(0,0,0,0.35)'
-const GOLDEN_NOTE_SHADOW = `${NOTE_SHADOW}, 0 0 6px ${colorWithAlpha(tokens.accent.gold, 0.25)}`
+const NOTE_SHADOW = `0 0 0 1px rgba(0,0,0,0.45), 0 2px ${GLOW_BLUR_PX.tight}px rgba(0,0,0,0.4)`
+const GOLDEN_NOTE_SHADOW = `${NOTE_SHADOW}, 0 0 ${GLOW_BLUR_PX.tight}px ${colorWithAlpha(tokens.accent.gold, 0.25)}`
 
 interface NoteBlockProps {
   note: NoteWithId

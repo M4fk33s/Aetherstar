@@ -29,6 +29,7 @@ import { useAppPreferencesStore } from './settings/appPreferencesStore'
 import type { MenuMusicMode } from './settings/types'
 import { PauseLayer } from './stage/pause/PauseLayer'
 import { usePauseStore } from './stage/pause/pauseStore'
+import { AppRasterWarmUp } from './game/warmup/AppRasterWarmUp'
 
 // The lab scenes are registered from main.tsx, in development builds only
 // (src/lab/registerDevLabs.ts) -- nothing lab-related is imported here.
@@ -386,6 +387,10 @@ export default function App() {
         {/* Not behind the dev flag: a recording is for a packaged build on the target
             machine. Idle it is a single key listener and renders nothing. */}
         <PerfRecorderHost />
+        {/* What a song paints for the first time is paid once per launch (the GPU compiles its
+            programs and keeps them); pay it here, on the boot and menu screens, not at the first
+            note. A no-op once done, and the lanes' own copy then does nothing. */}
+        <AppRasterWarmUp />
         {/* The fallback navigation bar, for the Back-bearing scenes that have
             no header of their own -- Players, Results, the Stage, every /lab/*
             route. Scenes listed as self-headed in sceneChrome.ts render the

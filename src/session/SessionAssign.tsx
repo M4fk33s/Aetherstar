@@ -25,6 +25,10 @@ import { SingerDifficultyChip } from './SingerDifficultyPicker'
 import { SessionButton } from './SessionButton'
 import { VERSUS_SINGER_COUNT, canStartWith, clampLineupForMode, maxSingersFor } from './singerLimits'
 import { CARD_STYLE, TEXT, difficultyRowHeightFor, displayType, sessionScreenStyle } from './sessionTheme'
+import { MedleyScoreboardPanel } from './medley/MedleyScoreboardPanel'
+import { MedleySetupPanel } from './medley/MedleySetupPanel'
+import { medleyPanelsWidthPx } from './medley/medleyLayout'
+import { filterMedleyPool, useMedleyStore } from './medley/medleyStore'
 
 /**
  * Name the mics on offer without reciting eight numbers: a contiguous rig reads
@@ -69,6 +73,15 @@ export function SessionAssign() {
   const assignPlayers = useSessionStore((state) => state.assignPlayers)
   const mode = useSessionStore((state) => state.mode)
   const isVersus = mode === 'battle'
+  const isMedley = mode === 'medley'
+  // A medley is drawn from what its filters leave: with nothing left there is nothing to sing.
+  const medleySongs = useMedleyStore((state) => state.songs)
+  const medleyQuery = useMedleyStore((state) => state.query)
+  const medleyLanguages = useMedleyStore((state) => state.languages)
+  const medleyPoolSize = useMemo(
+    () => (isMedley ? filterMedleyPool(medleySongs, medleyQuery, medleyLanguages).length : 0),
+    [isMedley, medleySongs, medleyQuery, medleyLanguages],
+  )
   const { navigate } = useScene()
   const playSfx = useSfx((state) => state.play)
   // Order matters and *is* the mic assignment: index 0 holds mic 1.
@@ -121,7 +134,8 @@ export function SessionAssign() {
   const gridFor = (chipRowHeight: number) =>
     assignGridFor({
       playerCount: players.length,
-      viewportWidth: viewport.width,
+      // A medley's filters and ranking take the two sides; the roster gets what is left.
+      viewportWidth: viewport.width - (isMedley ? medleyPanelsWidthPx(viewport.width, viewport.height) : 0),
       viewportHeight: viewport.height - rows * chipRowHeight,
     })
   const grid = gridFor(difficultyRowHeightFor(gridFor(difficultyRowHeightFor(0)).badgeSize))
@@ -158,12 +172,14 @@ export function SessionAssign() {
   // Solo/Duet: one per claimable mic. Versus: two, and no fewer to start.
   const maxSingers = maxSingersFor(mode, claimable.length)
   const lineupFull = selectedIds.length >= maxSingers
-  const canStart = canStartWith(mode, selectedIds.length) && unlinkedSlots.length === 0
+  const canStart =
+    canStartWith(mode, selectedIds.length) && unlinkedSlots.length === 0 && (!isMedley || medleyPoolSize > 0)
   const footerHint = (() => {
     if (unlinkedSlots.length > 0) {
       const players = unlinkedSlots.map((held) => t('assign.player', { number: held })).join(', ')
       return { id: 'session-assign-unlinked', text: t('assign.bind.needsLink', { players }) }
     }
+    if (isMedley && medleyPoolSize === 0) return { id: 'session-assign-medley-empty', text: t('medley.setup.none') }
     if (!isVersus) return micsFull ? { id: 'session-assign-full', text: t('assign.full', { count: claimable.length }) } : null
     if (claimable.length < VERSUS_SINGER_COUNT) {
       return { id: 'session-assign-versus-mics', text: t('assign.versus.needsTwoMics') }
@@ -210,7 +226,13 @@ export function SessionAssign() {
       {/* The scrolling band: centred while it fits, scrollable when an eight-
           strong roster meets a small window. A motion.div so the container's
           stagger still reaches the badges through it. */}
-      <motion.div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="session-assign-body">
+      {/* `contents` outside a medley: the body sits in the screen's column exactly as it always did. */}
+      <div className={isMedley ? 'flex min-h-0 flex-1 gap-6' : 'contents'}>
+      {isMedley && <MedleySetupPanel />}
+      <motion.div
+        className={`flex min-h-0 flex-1 flex-col overflow-y-auto${isMedley ? ' min-w-0' : ''}`}
+        data-testid="session-assign-body"
+      >
         <div className="m-auto flex flex-col items-center gap-6" style={{ padding: edgeClearance }}>
           {players.length === 0 ? (
             <motion.div variants={reduceMotion ? undefined : ITEM_VARIANTS}>
@@ -314,6 +336,8 @@ export function SessionAssign() {
           )}
         </div>
       </motion.div>
+      {isMedley && <MedleyScoreboardPanel />}
+      </div>
 
       {players.length > 0 && (
         // Never scrolls and never shrinks: whatever the band above does, Start

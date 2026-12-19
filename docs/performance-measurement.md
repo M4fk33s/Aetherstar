@@ -238,6 +238,83 @@ Environment variables for a launch (all optional):
 | `AETHERSTAR_TRACE_MAX_SECONDS` | Automatic stop of a forgotten trace, 10-3600 | 300 |
 | `AETHERSTAR_TRACE_KEEP` | Traces kept in the folder, 1-100 | 8 |
 
+### After a restart: what the GPU cache does and does not cover
+
+Observed on a real machine: a song restarted from the pause menu plays the same
+stretch with a worst frame of 17 ms instead of 50+, but after restarting the
+*program* the stalls are back, although the `GPUCache` folder fills up. Both are
+the same fact: the GPU process keeps every shader program it has built for as
+long as it lives, and Chromium's on-disk cache only covers part of building one.
+
+Checked with the Electron this app ships (37.10.3), launching the same
+test page four times with one user-data folder and tracing `gpu.angle` and
+`disabled-by-default-skia.shaders`:
+
+- ANGLE's disk cache **is** read after a restart: its translations (`ShaderTranslateTask::run`)
+  went from 24 on the first launch to 2 on every later one, and `driver_compile_shader`
+  from 22 ms to 3 ms.
+- Skia's own cache is **not** served from disk: `cache_miss` was 14 on every launch,
+  and the 14 `shader_compile`s (and their `driver_link_program`) ran each time.
+- What remains is the backend's own work: on that machine's Vulkan backend, pipeline
+  creation (`ProgramExecutableVk::warmUpGraphicsPipelineCache`, ~80-100 ms for 15 programs).
+  On Windows/Direct3D 11 the equivalent is the driver turning ANGLE's shader into GPU code
+  when the program is created, which Chromium's cache does not hold (Windows' own D3D
+  shader cache and the graphics driver's may, or may not).
+
+So the cost is **per launch**, and it has to be paid before the song:
+`AppRasterWarmUp` (mounted in `App.tsx`) runs the raster warm-up when the app starts,
+on the boot and menu screens, and the lanes' own copy becomes a no-op. The other
+warm-ups (the hit words and sparks per lane, the GPU burst canvas) still run when a
+song opens, in the lead-in.
+
+To see it on your machine, trace a song twice from a fresh launch each time (Ctrl+Shift+F10
+before the first note, stop after the first lines) and compare:
+
+```
+node scripts/compare-traces.cjs <first-launch.json> <second-launch.json>
+```
+
+It prints the shader-related events of both side by side and says whether the
+translations were served from disk (the number of `ShaderTranslateTask::run`-style
+events falling), whether Skia's `cache_miss` count fell, how many programs were built
+each time, and the GPU process's longest task. Event names differ by backend, so the
+table lists whatever shader events your trace has: that is where to look for the
+Direct3D equivalent of what is left.
+
+### The glow budget
+
+The first-note stalls turned out to be the GPU compiling a shader program per
+blur radius it meets for the first time (36-61 ms each). The game's glows used
+fourteen different radii (2, 3, 6, 8, 9, 10, 12, 14, 16, 18, 22, 26, 34 and 44 px),
+so each was a place for a first note to hitch and each had to be warmed up. They
+now use three, from one table, `src/design/glow.ts`:
+
+| Name | px | Used for |
+| --- | --- | --- |
+| `tight` | 4 | dark legibility halos (hit word, combo, lyrics), the note pill's own shadow, the CSS fallback sparks |
+| `glow` | 14 | a cleared note (an Excellent is the same radius with a 3 px spread, a Good the same at 65 % strength), the pitch rule, the hit word's colour |
+| `wide` | 32 | a golden note, the pitch rule locked on a note, a golden hit word, the active lyric syllable |
+
+Where a glow could be a gradient it is one, which adds no blur program at all:
+the sustain spark's halo and its trailing sparks, and the pitch tip (which was a
+`filter: drop-shadow()` on the one element that moves every frame). Tried and
+rejected: the hit word's colour as a radial-gradient aura behind it. Rendered
+beside the old glow it reads as a visible ellipse instead of a glow that hugs
+the letters, so the word keeps a text-shadow at the shared `glow` radius.
+
+`src/design/__tests__/glowBudget.test.ts` enforces it: a new radius in the
+gameplay stylesheet or in the game/lyrics code, a `filter: blur()` or
+`drop-shadow()` there, or the stylesheet and the table disagreeing, fails the
+build. Add a radius to the table only as a design decision, and add it to the
+warm-up (`src/game/warmup/RasterWarmUp.tsx`). The one exception is the lyric
+box's static 90 px drop shadow, painted once when the song opens, listed in the
+test with its reason; it is the next candidate if a trace ever shows it.
+
+Changes you can see, all on purpose: the active lyric syllable's glow is 32 px
+instead of 44; a golden note's glow 32 instead of 26; an Excellent's 14 px
+(3 px spread) instead of 22; the sustain spark and the pitch tip glow with a
+gradient falloff instead of a blur.
+
 ### Limits
 
 - **Overhead.** Tracing is not free: on a CPU-bound software-rendered test page

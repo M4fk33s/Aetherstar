@@ -3,7 +3,7 @@
 // authority for these scenes: components call its actions, never navigate().
 import { create } from 'zustand'
 import type { LibrarySong } from '../library/types'
-import type { SessionMode, SessionPhase, SessionSongResult, SessionStoreState } from './types'
+import type { MedleyPlan, SessionMode, SessionPhase, SessionSongResult, SessionStoreState } from './types'
 import type { SceneName } from '../scenes/sceneStore'
 import { useSceneStore } from '../scenes/sceneStore'
 import { useMicHealthStore } from '../game/state/useMicHealthStore'
@@ -26,6 +26,11 @@ import {
 } from '../jukebox/queueLogic'
 import { DEFAULT_JUKEBOX_PREFS, loadJukeboxPrefs, saveJukeboxPrefs } from '../jukebox/jukeboxPrefs'
 import * as api from './api'
+import { MEDLEY_SECONDS_OPTIONS, medleySongCount, pickMedleySongs } from './medley/medleyPlan'
+import { buildMedleyResult } from './medley/medleyResult'
+import { recordMedleyScores } from './medley/medleyScoreboard'
+import { filterMedleyPool, useMedleyStore } from './medley/medleyStore'
+import { usePlayersStore } from '../players/store'
 
 /** The jukebox's scene; its component is registered at runtime by src/jukebox. */
 export const JUKEBOX_SCENE: SceneName = 'jukebox'
@@ -50,6 +55,10 @@ interface SessionStore extends SessionStoreState, JukeboxPlayerState {
   startJukebox: () => Promise<void>
   setMode: (mode: SessionMode) => void
   confirmPartyDraw: (song: LibrarySong, playerIds: string[]) => void
+  /** Medley: the last song is over; score it, rank it and show the results. */
+  finishMedley: (songScores: (Record<string, number> | null)[]) => void
+  /** Medley results: back to the setup screen for another one. */
+  medleyAgain: () => void
   setSongCatalogueCursor: (cursor: number) => void
   pickSong: (song: LibrarySong) => void
   assignPlayers: (playerIds: string[]) => void
@@ -104,6 +113,8 @@ const INITIAL_STATE: SessionStoreState & JukeboxPlayerState = {
   jukeboxQueue: [],
   jukeboxPlayId: 0,
   jukeboxMenuOpen: false,
+  medleyPlan: null,
+  medleyResult: null,
   jukeboxHistory: [],
   jukeboxCycle: [],
   jukeboxShuffle: DEFAULT_JUKEBOX_PREFS.shuffle,
@@ -208,7 +219,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       logCrash('session:start', error)
     }
 
-    const phase: SessionPhase = mode === 'party' ? 'party-draw' : 'select'
+    // A medley has no song to choose: it opens on its setup, the "Who's singing?" screen.
+    const phase: SessionPhase = mode === 'party' ? 'party-draw' : mode === 'medley' ? 'assign' : 'select'
     set({ ...INITIAL_STATE, mode, phase, sessionId })
     goToPhase(phase)
   },
@@ -234,7 +246,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     if (current.mode === mode) return
     // The jukebox is entered and left as its own night, never switched into.
     if (mode === 'jukebox' || current.mode === 'jukebox') return
-    if (current.phase === 'select' && mode === 'party') {
+    if (mode === 'medley' && (current.phase === 'select' || current.phase === 'party-draw')) {
+      set({ mode, phase: 'assign', selectedSong: null, assignedPlayerIds: [] })
+      goToPhase('assign')
+    } else if (current.phase === 'select' && mode === 'party') {
       set({ mode, phase: 'party-draw', selectedSong: null, assignedPlayerIds: [] })
       goToPhase('party-draw')
     } else if (current.phase === 'party-draw' && mode !== 'party') {
@@ -273,6 +288,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     const { mode } = get()
     const lineup = clampLineupForMode(playerIds, mode)
     if (!canStartWith(mode, lineup.length)) return
+    if (mode === 'medley') {
+      // No song-start transition: the first song's own countdown opens the medley.
+      const plan = drawMedley()
+      if (!plan) return
+      set({ assignedPlayerIds: lineup, medleyPlan: plan, medleyResult: null, selectedSong: null, phase: 'play' })
+      goToPhase('play')
+      return
+    }
     set({ assignedPlayerIds: lineup, phase: 'starting' })
     goToPhase('starting')
   },
@@ -305,8 +328,41 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     goToPhase('results')
   },
 
+  finishMedley: (songScores) => {
+    const { medleyPlan, assignedPlayerIds } = get()
+    if (!medleyPlan) return
+    const roster = usePlayersStore.getState().players
+    const result = buildMedleyResult(
+      medleyPlan,
+      assignedPlayerIds,
+      (playerId) => roster.find((player) => player.id === playerId)?.name ?? playerId,
+      songScores,
+    )
+    const playedAt = Date.now()
+    recordMedleyScores(
+      result.players
+        .filter((player) => player.songScores.some((score) => score !== null))
+        .map((player) => ({
+          playerId: player.playerId,
+          name: player.name,
+          score: player.total,
+          seconds: result.seconds,
+          songCount: result.songs.length,
+          playedAt,
+        })),
+    )
+    set({ medleyResult: result, phase: 'results' })
+    goToPhase('results')
+  },
+
+  medleyAgain: () => {
+    set({ medleyPlan: null, medleyResult: null, assignedPlayerIds: [], phase: 'assign' })
+    goToPhase('assign')
+  },
+
   playAgain: () => {
-    const nextPhase: SessionPhase = get().mode === 'party' ? 'party-draw' : 'select'
+    const mode = get().mode
+    const nextPhase: SessionPhase = mode === 'party' ? 'party-draw' : mode === 'medley' ? 'assign' : 'select'
     set({ selectedSong: null, assignedPlayerIds: [], phase: nextPhase })
     goToPhase(nextPhase)
   },
@@ -339,7 +395,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
       // Undoing the song pick: exactly playAgain's reset.
       case 'assign':
-        set({ selectedSong: null, assignedPlayerIds: [], phase: 'select' })
+        // A medley has no song list behind it: Back leaves it for the Solo/Duet song list.
+        set({ selectedSong: null, assignedPlayerIds: [], phase: 'select', ...(mode === 'medley' ? { mode: 'classic' as const } : {}) })
         goToPhase('select')
         return
 
@@ -455,6 +512,16 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     if (get().jukeboxMenuOpen !== open) set({ jukeboxMenuOpen: open })
   },
 }))
+
+/** The songs of a new medley: the setup's filters over the library, as many as its length asks for. */
+function drawMedley(): MedleyPlan | null {
+  const setup = useMedleyStore.getState()
+  const pool = filterMedleyPool(setup.songs, setup.query, setup.languages)
+  const seconds = MEDLEY_SECONDS_OPTIONS.includes(setup.seconds) ? setup.seconds : MEDLEY_SECONDS_OPTIONS[1]
+  const songs = pickMedleySongs(pool, medleySongCount(seconds))
+  if (songs.length === 0) return null
+  return { songs, seconds, seed: Math.floor(Math.random() * 0x7fffffff) }
+}
 
 /**
  * Put a song on the jukebox stage. Counted when it starts: a jukebox song is

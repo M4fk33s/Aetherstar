@@ -8,6 +8,7 @@ import { Sing } from '../scenes/Sing'
 import { usePauseStore } from '../stage/pause/pauseStore'
 import { useChartLoader } from '../stage/chart/useChartLoader'
 import { useSessionStore } from './sessionStore'
+import { MedleyPlay } from './medley/MedleyPlay'
 import { EMPTY_TALLIES, useSessionScoreReporting } from './useSessionScoreReporting'
 import { useScoreStore } from '../game/state/useScoreStore'
 import { EMPTY_LINE_TALLY } from '../game/types'
@@ -20,6 +21,7 @@ export function SessionPlay() {
   const selectedSong = useSessionStore((state) => state.selectedSong)
   const assignedPlayerIds = useSessionStore((state) => state.assignedPlayerIds)
   const finishSong = useSessionStore((state) => state.finishSong)
+  const isMedley = useSessionStore((state) => state.mode === 'medley')
   const restartToken = usePauseStore((state) => state.restartToken)
   const t = useT()
 
@@ -80,6 +82,9 @@ export function SessionPlay() {
     })
     finishSong(results)
   }
+
+  // A medley sings several songs on its own; the song-by-song machinery above stays idle.
+  if (isMedley) return <MedleyPlay />
 
   if (!selectedSong) {
     return (

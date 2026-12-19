@@ -7,6 +7,7 @@ import { ClockLyrics } from '../ClockLyrics'
 import { LyricBox } from '../LyricBox'
 import { LyricLine } from '../LyricLine'
 import { LYRIC_FALLBACK_ACCENT, isUsableLyricColor, lyricAccent, lyricSweepGradient } from '../lyricAccent'
+import { GLOW_BLUR_PX } from '../../../design/glow'
 
 /**
  * Regression: the karaoke wipe rendered black on Windows. The sweep's static
@@ -52,7 +53,7 @@ function expectSaneSweep(scope: HTMLElement, expectedSung: string) {
   expect(Number(halo.style.zIndex)).toBeLessThan(0)
   expect(Number(glow.style.zIndex)).toBeGreaterThan(0)
   expect(halo.style.textShadow).toContain('rgba(0,0,0')
-  expect(glow.style.textShadow).toBe(`0 0 44px ${expectedSung}`)
+  expect(glow.style.textShadow).toBe(`0 0 ${GLOW_BLUR_PX.wide}px ${expectedSung}`)
   expect(glow.style.textShadow).not.toMatch(/rgba\(0,0,0/)
 }
 

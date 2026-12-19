@@ -848,11 +848,11 @@ describe('SongSelector modes, filters and records', () => {
     })
   })
 
-  it('offers Solo/Duet, Versus and Party, and no Relay', async () => {
+  it('offers Solo/Duet, Versus, Party and Medley, and no Relay', async () => {
     render(<SongSelector onSongPicked={vi.fn()} />)
     const modes = await screen.findByTestId('mode-segmented-control')
 
-    expect(within(modes).getAllByRole('button').map((button) => button.textContent)).toEqual(['Solo/Duet', 'Versus', 'Party'])
+    expect(within(modes).getAllByRole('button').map((button) => button.textContent)).toEqual(['Solo/Duet', 'Versus', 'Party', 'Medley'])
     fireEvent.click(within(modes).getByRole('button', { name: 'Versus' }))
     expect(useSessionStore.getState().mode).toBe('battle')
   })

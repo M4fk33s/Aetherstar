@@ -358,6 +358,30 @@ songSelect.mode.classic = Solo/Duet
 songSelect.mode.battle = Versus
 songSelect.mode.party = Party
 songSelect.mode.jukebox = Jukebox
+songSelect.mode.medley = Medley
+
+# --- Medley: the filters, the ranking and the results ----------------------------
+medley.setup.title = Medley
+medley.setup.loading = Reading your library...
+medley.setup.matching.one = {count} song matches
+medley.setup.matching.other = {count} songs match
+medley.setup.none = No songs match these filters, so there is nothing to sing.
+medley.setup.repeats = Fewer songs than the {needed} a medley needs: some will come up more than once.
+medley.setup.enough = Enough songs: none of the {needed} will repeat.
+medley.setup.search = Search
+medley.setup.language = Language
+medley.setup.languageAll = All languages
+medley.setup.seconds = Time per song
+medley.setup.secondsValue = {seconds} seconds
+medley.setup.songCount = {count} random songs per medley
+medley.scoreboard.title = Medley ranking
+medley.scoreboard.empty = No medley sung yet.
+# {songs} songs of {seconds} seconds each.
+medley.scoreboard.detail = {songs} songs x {seconds} s
+medley.results.title = Medley results
+medley.results.outOf = of {max}
+medley.results.scale = A full bar is {max} points
+medley.results.again = Another medley
 # {letter} is the jump-to letter, e.g. "B".
 songSelect.letter.clear = Clear the {letter} filter
 songSelect.search.label = Search songs

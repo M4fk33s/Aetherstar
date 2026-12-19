@@ -21,6 +21,7 @@ import { PitchLine, PITCH_LINE_HEIGHT_PX, type PitchLineHandle } from './lane/Pi
 import { publishSingerPitch } from '../audience/pitchMirror'
 import { LaneHitFx } from './effects/LaneHitFx'
 import { LaneSustainFx, type SustainHandle } from './effects/LaneSustainFx'
+import { RasterWarmUp } from './warmup/RasterWarmUp'
 import { registerNoteKinds } from './effects/noteKindRegistry'
 import { useHitStore } from './state/useHitStore'
 import { useScoreStore } from './state/useScoreStore'
@@ -769,6 +770,10 @@ export function Gameplay({
         resolveNoteY={resolveNoteY}
         resolveNoteX={resolveNoteX}
       />
+      {/* Lights the states no other warm-up covers (note clears, the live fill,
+          the pitch rule locked on, the active syllable's glow) once per app
+          launch, from whichever lane mounts first. Renders nothing otherwise. */}
+      <RasterWarmUp accentColor={accentColor} />
       {/* A dead microphone looks exactly like a bad singer, so say so in the
           singer's own lane rather than hand them a silent zero. */}
       {micHealthWarning !== null && (

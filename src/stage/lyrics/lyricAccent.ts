@@ -1,4 +1,5 @@
 import { tokens } from '../../design/tokens'
+import { GLOW_BLUR_PX } from '../../design/glow'
 
 /**
  * The sweep's colour when nobody's colour is known (no mic rig, several people
@@ -39,7 +40,10 @@ export function lyricSweepGradient(sung: string, unsung: string): string {
   return `linear-gradient(90deg, ${sung} calc(var(--progress) * 100%), ${unsung} calc(var(--progress) * 100%))`
 }
 
-/** The active syllable's glow: the original 44px bloom in the singer's colour. */
+/**
+ * The active syllable's glow, in the singer's colour: the game's one wide glow (see design/glow.ts). It used
+ * to be a 44px bloom -- the largest blur in the game, on text, and a radius nothing else shared.
+ */
 export function lyricGlowShadow(accent: string): string {
-  return `0 0 44px ${accent}`
+  return `0 0 ${GLOW_BLUR_PX.wide}px ${accent}`
 }

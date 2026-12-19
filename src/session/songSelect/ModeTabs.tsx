@@ -4,11 +4,12 @@ import { useSessionStore } from '../sessionStore'
 import { SESSION_MODE_LABEL_KEYS, type SessionMode } from '../types'
 import { SURFACE, TEXT, u } from './layout'
 
-/** The three ways to sing, in switcher order, each with its own tint. */
+/** The ways to sing, in switcher order, each with its own tint. */
 const MODE_TABS: { mode: SessionMode; color: string; background: string }[] = [
   { mode: 'classic', color: '#ffffff', background: 'rgba(255,255,255,.18)' },
   { mode: 'battle', color: '#ff6b61', background: 'rgba(255,59,48,.24)' },
   { mode: 'party', color: '#d0a4fd', background: 'rgba(192,132,252,.24)' },
+  { mode: 'medley', color: '#7fe3c4', background: 'rgba(52,211,153,.22)' },
 ]
 
 export function ModeTabs({ mode }: { mode: SessionMode }) {

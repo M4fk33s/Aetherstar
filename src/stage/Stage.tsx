@@ -149,10 +149,22 @@ interface StageProps {
   showSongCard?: boolean
   /** Extra style on the song card + lyrics layer (the jukebox lifts it clear of its transport bar). */
   chromeStyle?: CSSProperties
+  /** Medley mode's fade (0..1), multiplied into the song's volume every frame. Absent on every ordinary stage. */
+  fadeGainRef?: { current: number }
 }
 
 /** Assembles the media layer, lyric box, and countdown into the full singer-view Stage. */
-export function Stage({ chart, sourceDir, overlay, onEnded, skipLeadIn = false, controlRef, showSongCard = true, chromeStyle }: StageProps) {
+export function Stage({
+  chart,
+  sourceDir,
+  overlay,
+  onEnded,
+  skipLeadIn = false,
+  controlRef,
+  showSongCard = true,
+  chromeStyle,
+  fadeGainRef,
+}: StageProps) {
   const audioRef = useRef<HTMLAudioElement>(null)
   const vocalStemRef = useRef<HTMLAudioElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -425,6 +437,7 @@ export function Stage({ chart, sourceDir, overlay, onEnded, skipLeadIn = false, 
           playbackStarted={playbackStarted}
           onClockUrlChange={setClockUrl}
           onFatalError={onEnded}
+          fadeGainRef={fadeGainRef}
         />
 
         {/* Stage's half of the singer-view grid (the overlay draws the other
