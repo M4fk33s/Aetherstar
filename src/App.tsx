@@ -332,6 +332,19 @@ export default function App() {
         musicStateRef.current = 'playing'
         musicModeRef.current = menuMusicMode
       }
+    } else if (musicStateRef.current === 'playing' && useSessionStore.getState().mode === 'medley') {
+      // The start transition normally arrives with the music already stopped, because the
+      // song's preview stopped it. A medley has no song to preview, and coming back to its
+      // player screen from a medley that was left started the menu music there -- which
+      // would otherwise play on under the countdown until gameplay. The same fade as a
+      // preview's launch: song_selected.wav needs the room within 300 ms.
+      if (musicModeRef.current === 'builtin') {
+        audio.duckTo(0, PREVIEW_LAUNCH_FADE_MS, 'music')
+        musicStateRef.current = 'ducked'
+      } else {
+        stopMenuMusic(audio, PREVIEW_LAUNCH_FADE_MS)
+        musicStateRef.current = 'stopped'
+      }
     }
 
     // Leaving the preview scenes retires the request as well as the sound, so

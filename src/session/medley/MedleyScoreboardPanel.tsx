@@ -8,13 +8,11 @@ import { CARD_STYLE, SESSION_COLORS, TEXT, displayType } from '../sessionTheme'
 import { MEDLEY_SCOREBOARD_WIDTH_UNITS } from './medleyLayout'
 import { loadMedleyScoreboard } from './medleyScoreboard'
 
-/** How many rows fit beside the roster. */
-const VISIBLE_ROWS = 10
-
 export function MedleyScoreboardPanel() {
   const t = useT()
   // Read once per visit: it only changes when a medley ends, and that leaves this screen.
-  const [entries] = useState(() => loadMedleyScoreboard().slice(0, VISIBLE_ROWS))
+  // Everyone's best in each kind of medley; the panel scrolls if that is a long list.
+  const [entries] = useState(() => loadMedleyScoreboard())
 
   return (
     <aside
@@ -31,7 +29,7 @@ export function MedleyScoreboardPanel() {
         <ol className="flex flex-col" style={{ gap: du(8) }}>
           {entries.map((entry, index) => (
             <li
-              key={`${entry.playerId}-${entry.playedAt}`}
+              key={`${entry.playerId}-${entry.songCount}x${entry.seconds}`}
               data-testid="medley-scoreboard-row"
               className="flex items-center"
               style={{ gap: du(12), background: SESSION_COLORS.raised, borderRadius: du(16), padding: `${du(10)} ${du(14)}` }}

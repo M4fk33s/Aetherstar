@@ -1,11 +1,16 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+
+// The app's version, from package.json, so the title screen can show it without a round trip to the main process.
+const appVersion = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version
 
 // Renderer-only config. The Electron main/preload files are plain CommonJS
 // and are loaded by Electron directly, so they are not part of this build.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: { __APP_VERSION__: JSON.stringify(appVersion) },
   // Relative paths so the built index.html works when loaded via file://
   base: './',
   root: '.',

@@ -52,10 +52,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Settings > Audio & Mics > Microphone selection has two sliders for that: how long the note has
   to be held (0.5 to 3 seconds, 1.5 by default) and how sure the pitch detection has to be of a
   sound for it to count (0.5 to 1, 0.6 by default).
+- A medley now opens with the same start screen and 3-2-1 as a single song, with its sounds, headed
+  "Medley" with the filters it was drawn from (languages, text, songs x seconds) in smaller type beneath.
+- The title screen shows the app's version (from `package.json`) in a quiet, dimmed line in the bottom
+  right corner.
 
 ### Fixed
 
 - A stray "return (" showed above the player names on the player selection screen.
+- Leaving a medley and starting it again straight away no longer leaves the menu music playing
+  under the 3-2-1. A medley has no song preview to stop the music before its start screen, so the
+  start screen now fades it out itself when it is playing.
 
 ### Changed
 

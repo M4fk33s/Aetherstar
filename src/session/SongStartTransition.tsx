@@ -33,6 +33,8 @@ function farLight(palette: AmbientPalette): string {
 interface SongStartTransitionProps {
   songTitle?: string
   artist?: string
+  /** A line under the title in the artist's place, for a screen that has no artist (the medley's filters). */
+  subtitle?: string
   /** Already-resolved media URL for the album art (see SessionStarting), or undefined when the song has none. */
   coverUrl?: string
   /** Fired once, when the transition (zoom + countdown) has fully run. */
@@ -46,6 +48,7 @@ interface SongStartTransitionProps {
 export function SongStartTransition({
   songTitle,
   artist,
+  subtitle,
   coverUrl,
   onComplete,
   durationMs = SONG_SELECTED_DURATION_MS,
@@ -175,7 +178,9 @@ export function SongStartTransition({
         {inCountdown
           ? t('starting.countdown', { count: count ?? 0 })
           : songTitle
-            ? artist
+            ? subtitle
+              ? `${songTitle}. ${subtitle}`
+              : artist
               ? t('starting.labelWithArtist', { title: songTitle, artist })
               : t('starting.label', { title: songTitle })
             : t('starting.untitled')}
@@ -217,6 +222,11 @@ export function SongStartTransition({
         {artist && (
           <p className="text-2xl" style={{ fontWeight: 700, color: TEXT.secondary }}>
             {artist}
+          </p>
+        )}
+        {subtitle && (
+          <p data-testid="transition-subtitle" className="max-w-[32ch] text-xl" style={{ fontWeight: 600, color: TEXT.secondary }}>
+            {subtitle}
           </p>
         )}
       </motion.div>

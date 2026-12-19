@@ -60,6 +60,9 @@ export interface MedleyPlan {
   seconds: MedleySeconds
   /** Seeds each song's stretch, so a song restarted from the pause menu is cut the same way. */
   seed: number
+  /** The filters it was drawn with, for the start screen: the text, and the languages (none: all of them). */
+  query?: string
+  languages?: string[]
 }
 
 export interface MedleyPlayerResult {

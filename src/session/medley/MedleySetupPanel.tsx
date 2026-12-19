@@ -10,7 +10,7 @@ import { distinctLanguages } from '../songSelect/filters'
 import { CARD_STYLE, SESSION_COLORS, TEXT, colorChipStyle, displayType, neutralChipStyle } from '../sessionTheme'
 import { MEDLEY_SECONDS_OPTIONS, medleySongCount, type MedleySeconds } from './medleyPlan'
 import { MEDLEY_SETUP_WIDTH_UNITS } from './medleyLayout'
-import { filterMedleyPool, useMedleyStore } from './medleyStore'
+import { filterMedleyPool, languagesInLibrary, useMedleyStore } from './medleyStore'
 
 const LANGUAGE_ON = 'oklch(0.78 0.19 195)'
 
@@ -46,6 +46,14 @@ export function MedleySetupPanel() {
   useEffect(() => {
     void load()
   }, [load])
+
+  // A chosen language the library has no song in (any more) is dropped from the choice: it
+  // has no button here to switch it off, so it would otherwise stay on, unseen.
+  useEffect(() => {
+    if (!loaded) return
+    const stillThere = languagesInLibrary(songs, chosenLanguages)
+    if (stillThere.length !== chosenLanguages.length) useMedleyStore.setState({ languages: stillThere })
+  }, [loaded, songs, chosenLanguages])
 
   const pool = useMemo(() => filterMedleyPool(songs, query, chosenLanguages), [songs, query, chosenLanguages])
   const languages = useMemo(() => distinctLanguages(songs.filter((song) => song.isPlayable)), [songs])

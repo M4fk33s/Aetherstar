@@ -181,11 +181,15 @@ function toTheEnd(role: MedleyRole, startMs: number, firstBeat: number): MedleyS
  * Plans one song's stretch.
  *
  * - `first`: from the very start, cut at the finished line nearest `seconds`
- *   (within the window; the nearest there is, failing that).
+ *   after the first note (within the window; the nearest there is, failing
+ *   that). The time runs from the first sung note, so a long intro does not use
+ *   it up.
  * - `middle`: from a random line (three seconds early) that has a finished
  *   line `seconds` later, give or take the window.
- * - `last`: from the line that leaves about `seconds` before the song's end,
- *   and then to the end -- `songDurationMs` is that end when the library knows it.
+ * - `last`: from the line that leaves about `seconds` of singing -- up to the
+ *   end of the last sung note -- and then on to the end of the song, outro and
+ *   all, which is the end of the medley. The time is the singing, so a long
+ *   outro does not use it up.
  *
  * A song too short to give what the role asks for is sung from where it can be,
  * to where it ends.
@@ -195,14 +199,16 @@ export function planSegment(
   role: MedleyRole,
   seconds: number,
   random: () => number = Math.random,
-  songDurationMs?: number,
 ): MedleySegmentPlan {
   const spans = lineSpans(chart)
   const lengthMs = seconds * 1000
   if (spans.length === 0) return toTheEnd(role, 0, 0)
 
   if (role === 'first') {
-    const cut = bestCut(spans, lengthMs, 0, MEDLEY_CUT_WINDOW_MS) ?? nearestCut(spans, lengthMs, 0)
+    // The time runs from the first note, not from the start of the song: a long intro is not singing.
+    const firstNoteMs = spans[0].startMs
+    const target = firstNoteMs + lengthMs
+    const cut = bestCut(spans, target, firstNoteMs, MEDLEY_CUT_WINDOW_MS) ?? nearestCut(spans, target, firstNoteMs)
     // The last line of a song is not a cut: the song ends there on its own.
     if (!cut || cut.endMs >= spans.reduce((end, span) => Math.max(end, span.endMs), 0)) return toTheEnd(role, 0, spans[0].startBeat)
     return cutPlan(role, 0, spans[0].startBeat, cut)
@@ -216,11 +222,11 @@ export function planSegment(
   const startOf = (span: LineSpan) => Math.max(0, span.startMs - MEDLEY_LEAD_IN_MS)
 
   if (role === 'last') {
-    const songEnd = songDurationMs && songDurationMs > 0 ? songDurationMs : lastLineEnd + MEDLEY_LEAD_IN_MS
-    const wanted = songEnd - lengthMs
+    // About `seconds` of singing from the chosen line to the end of the last note; whatever follows (an outro) plays on.
+    const singing = (span: LineSpan) => lastLineEnd - span.startMs
     let best = starts[0]
     for (const span of starts) {
-      if (Math.abs(startOf(span) - wanted) < Math.abs(startOf(best) - wanted)) best = span
+      if (Math.abs(singing(span) - lengthMs) < Math.abs(singing(best) - lengthMs)) best = span
     }
     return toTheEnd(role, startOf(best), best.startBeat)
   }

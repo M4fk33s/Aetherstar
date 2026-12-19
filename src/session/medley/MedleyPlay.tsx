@@ -32,8 +32,8 @@ function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds,
   // The stretch is planned from the chart as loaded; the same chart and seed
   // always give the same stretch, so a re-render or a restart cuts it alike.
   const plan = useMemo(
-    () => (chart ? planSegment(chart, role, seconds, seededRandom(seed), song.durationMs) : null),
-    [chart, role, seconds, seed, song.durationMs],
+    () => (chart ? planSegment(chart, role, seconds, seededRandom(seed)) : null),
+    [chart, role, seconds, seed],
   )
   const transformChart = useCallback((loaded: SongChart) => (plan ? applySegmentPlan(loaded, plan) : loaded), [plan])
 

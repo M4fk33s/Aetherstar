@@ -8,6 +8,13 @@ import type { LibrarySong } from '../../library/types'
 import { logCrash } from '../../diagnostics/log'
 import { DEFAULT_MEDLEY_SECONDS, type MedleySeconds } from './medleyPlan'
 
+/** The chosen languages that some playable song still has. */
+export function languagesInLibrary(songs: readonly LibrarySong[], chosen: readonly string[]): string[] {
+  const present = new Set<string>()
+  for (const song of songs) if (song.isPlayable && song.language !== undefined) present.add(song.language)
+  return chosen.filter((language) => present.has(language))
+}
+
 /**
  * The songs a medley can be made of: playable ones, narrowed by the text and by
  * the languages. No language chosen means every language; several chosen means
@@ -15,7 +22,9 @@ import { DEFAULT_MEDLEY_SECONDS, type MedleySeconds } from './medleyPlan'
  */
 export function filterMedleyPool(songs: readonly LibrarySong[], query: string, languages: readonly string[]): LibrarySong[] {
   let pool = songs.filter((song) => song.isPlayable)
-  if (languages.length > 0) pool = pool.filter((song) => song.language !== undefined && languages.includes(song.language))
+  // A language the library no longer has a song in is not a filter any more.
+  const chosen = languagesInLibrary(pool, languages)
+  if (chosen.length > 0) pool = pool.filter((song) => song.language !== undefined && chosen.includes(song.language))
   const trimmed = query.trim()
   return trimmed ? fuzzyFilter(pool, trimmed) : pool
 }
@@ -47,7 +56,8 @@ export const useMedleyStore = create<MedleyStoreState>((set) => ({
   load: async () => {
     try {
       const songs = await libraryApi.search({})
-      set({ songs, loaded: true })
+      // A language chosen earlier that the library no longer has any song in goes too.
+      set((state) => ({ songs, loaded: true, languages: languagesInLibrary(songs, state.languages) }))
     } catch (error) {
       logCrash('medley:load-songs', error)
       set({ loaded: true })

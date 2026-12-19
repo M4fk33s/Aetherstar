@@ -86,11 +86,39 @@ describe('Medley in the session store', () => {
     useSessionStore.getState().assignPlayers(['p1'])
 
     const { phase, medleyPlan } = useSessionStore.getState()
-    expect(phase).toBe('play')
-    expect(useSceneStore.getState().current).toBe('session-play')
+    // Through the start screen (name, filters, 3-2-1), as a single song goes.
+    expect(phase).toBe('starting')
+    expect(useSceneStore.getState().current).toBe('session-starting')
     expect(medleyPlan!.songs).toHaveLength(count)
     expect(new Set(medleyPlan!.songs.map((s) => s.path)).size).toBe(count)
     expect(medleyPlan!.seconds).toBe(seconds)
+  })
+
+  it('goes on to the medley itself when the start screen is done', () => {
+    useSessionStore.getState().setMode('medley')
+    useSessionStore.getState().assignPlayers(['p1'])
+    useSessionStore.getState().beginSong()
+    expect(useSessionStore.getState().phase).toBe('play')
+    expect(useSceneStore.getState().current).toBe('session-play')
+    expect(useSessionStore.getState().medleyPlan).not.toBeNull()
+  })
+
+  it('goes back to the player screen from the start screen, as a song does', () => {
+    useSessionStore.getState().setMode('medley')
+    useSessionStore.getState().assignPlayers(['p1'])
+    useSessionStore.getState().back()
+    expect(useSessionStore.getState().phase).toBe('assign')
+    expect(useSessionStore.getState().mode).toBe('medley')
+  })
+
+  it('remembers what it was drawn from, for the start screen', () => {
+    useSessionStore.getState().setMode('medley')
+    useMedleyStore.setState({ languages: ['German', 'French'], query: '  title ' })
+    useSessionStore.getState().assignPlayers(['p1'])
+    const { medleyPlan } = useSessionStore.getState()
+    // French is not in the library, so it is not a filter.
+    expect(medleyPlan!.languages).toEqual(['German'])
+    expect(medleyPlan!.query).toBe('title')
   })
 
   it('draws only from songs the filters leave', () => {

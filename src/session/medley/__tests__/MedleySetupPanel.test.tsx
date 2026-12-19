@@ -118,6 +118,21 @@ describe('MedleySetupPanel', () => {
     expect(screen.getByTestId('medley-pool-hint')).toHaveTextContent('some will come up more than once')
   })
 
+  it('drops a chosen language the library has no song in any more, so it is not left on unseen', () => {
+    useMedleyStore.setState({ languages: ['French'] })
+    render(<MedleySetupPanel />)
+    expect(useMedleyStore.getState().languages).toEqual([])
+    expect(screen.queryByRole('button', { name: 'French' })).toBeNull()
+    expect(screen.getByTestId('medley-match-count')).toHaveTextContent('7 songs match')
+  })
+
+  it('keeps the languages that are still there when another has gone', () => {
+    useMedleyStore.setState({ languages: ['German', 'French'] })
+    render(<MedleySetupPanel />)
+    expect(useMedleyStore.getState().languages).toEqual(['German'])
+    expect(screen.getByTestId('medley-match-count')).toHaveTextContent('2 songs match')
+  })
+
   it('says so when nothing matches', () => {
     useMedleyStore.setState({ query: 'qqqqqq' })
     render(<MedleySetupPanel />)

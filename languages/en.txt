@@ -382,6 +382,9 @@ medley.results.title = Medley results
 medley.results.outOf = of {max}
 medley.results.scale = A full bar is {max} points
 medley.results.again = Another medley
+medley.start.title = Medley
+medley.start.allSongs = All songs
+medley.start.length = {count} songs x {seconds} s
 # {letter} is the jump-to letter, e.g. "B".
 songSelect.letter.clear = Clear the {letter} filter
 songSelect.search.label = Search songs

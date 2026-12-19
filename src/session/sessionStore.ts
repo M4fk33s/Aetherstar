@@ -29,7 +29,7 @@ import * as api from './api'
 import { MEDLEY_SECONDS_OPTIONS, medleySongCount, pickMedleySongs } from './medley/medleyPlan'
 import { buildMedleyResult } from './medley/medleyResult'
 import { recordMedleyScores } from './medley/medleyScoreboard'
-import { filterMedleyPool, useMedleyStore } from './medley/medleyStore'
+import { filterMedleyPool, languagesInLibrary, useMedleyStore } from './medley/medleyStore'
 import { usePlayersStore } from '../players/store'
 
 /** The jukebox's scene; its component is registered at runtime by src/jukebox. */
@@ -289,11 +289,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     const lineup = clampLineupForMode(playerIds, mode)
     if (!canStartWith(mode, lineup.length)) return
     if (mode === 'medley') {
-      // No song-start transition: the first song's own countdown opens the medley.
+      // Drawn now, so the start screen can say what it was drawn from and warm the first song.
       const plan = drawMedley()
       if (!plan) return
-      set({ assignedPlayerIds: lineup, medleyPlan: plan, medleyResult: null, selectedSong: null, phase: 'play' })
-      goToPhase('play')
+      set({ assignedPlayerIds: lineup, medleyPlan: plan, medleyResult: null, selectedSong: null, phase: 'starting' })
+      goToPhase('starting')
       return
     }
     set({ assignedPlayerIds: lineup, phase: 'starting' })
@@ -520,7 +520,13 @@ function drawMedley(): MedleyPlan | null {
   const seconds = MEDLEY_SECONDS_OPTIONS.includes(setup.seconds) ? setup.seconds : MEDLEY_SECONDS_OPTIONS[1]
   const songs = pickMedleySongs(pool, medleySongCount(seconds))
   if (songs.length === 0) return null
-  return { songs, seconds, seed: Math.floor(Math.random() * 0x7fffffff) }
+  return {
+    songs,
+    seconds,
+    seed: Math.floor(Math.random() * 0x7fffffff),
+    query: setup.query.trim(),
+    languages: languagesInLibrary(setup.songs, setup.languages),
+  }
 }
 
 /**

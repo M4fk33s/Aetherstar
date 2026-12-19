@@ -1,11 +1,11 @@
-// The medley ranking: the best medley scores ever sung, shown beside the
-// players on the "Who's singing?" screen. A medley score belongs to the medley,
+// The medley ranking: each singer's best medley score in each kind of medley
+// (9 songs of 20 s, 6 of 30 s, 4 of 40 s), shown beside the players on the
+// "Who's singing?" screen -- so a singer is on it at most three times. A medley
+// score belongs to the medley,
 // not to any of its songs, so it lives here and not in the song highscores.
 // Kept in the renderer's own storage: nothing else reads or writes it.
 
 const STORAGE_KEY = 'aetherstar.medley.scoreboard.v1'
-/** How many scores the ranking remembers. */
-export const MEDLEY_SCOREBOARD_LIMIT = 50
 
 export interface MedleyScoreEntry {
   playerId: string
@@ -37,23 +37,46 @@ export function rankMedleyScores(entries: readonly MedleyScoreEntry[]): MedleySc
   return [...entries].sort((a, b) => b.score - a.score || a.playedAt - b.playedAt)
 }
 
+/** Which kind of medley an entry is: the two together say 9 x 20 s, 6 x 30 s or 4 x 40 s. */
+function categoryOf(entry: MedleyScoreEntry): string {
+  return `${entry.songCount}x${entry.seconds}`
+}
+
+/**
+ * Each singer's best score in each kind of medley, best first. Older, lower
+ * scores of the same singer in the same kind of medley are not on the ranking
+ * (and so are dropped when it is next saved).
+ */
+export function bestScoresPerPlayer(entries: readonly MedleyScoreEntry[]): MedleyScoreEntry[] {
+  const seen = new Set<string>()
+  const best: MedleyScoreEntry[] = []
+  // Ranked first, so the first of each singer-and-kind met is that singer's best.
+  for (const entry of rankMedleyScores(entries)) {
+    const key = `${entry.playerId}|${categoryOf(entry)}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    best.push(entry)
+  }
+  return best
+}
+
 export function loadMedleyScoreboard(storage: Pick<Storage, 'getItem'> | undefined = safeStorage()): MedleyScoreEntry[] {
   try {
     const raw = storage?.getItem(STORAGE_KEY)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? rankMedleyScores(parsed.filter(isEntry)) : []
+    return Array.isArray(parsed) ? bestScoresPerPlayer(parsed.filter(isEntry)) : []
   } catch {
     return []
   }
 }
 
-/** Adds scores to the ranking and keeps the best `MEDLEY_SCOREBOARD_LIMIT`. Returns the ranking as saved. */
+/** Adds scores to the ranking, keeping each singer's best per kind of medley. Returns the ranking as saved. */
 export function recordMedleyScores(
   entries: readonly MedleyScoreEntry[],
   storage: Pick<Storage, 'getItem' | 'setItem'> | undefined = safeStorage(),
 ): MedleyScoreEntry[] {
-  const ranking = rankMedleyScores([...loadMedleyScoreboard(storage), ...entries]).slice(0, MEDLEY_SCOREBOARD_LIMIT)
+  const ranking = bestScoresPerPlayer([...loadMedleyScoreboard(storage), ...entries])
   try {
     storage?.setItem(STORAGE_KEY, JSON.stringify(ranking))
   } catch {

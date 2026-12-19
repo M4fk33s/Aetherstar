@@ -18,10 +18,12 @@ Planning lives in `src/session/medley/medleyPlan.ts` (pure; tested in `__tests__
 
 | Song | Starts | Ends |
 | --- | --- | --- |
-| first | at 0, with the usual 3-2-1 | at the finished line nearest the time, within 5 s either way |
+| first | at 0, with the usual 3-2-1 | at the finished line nearest the time **after the first sung note**, within 5 s either way |
 | middle | 3 s before a random line | at the finished line nearest `start + time`, within 5 s either way |
-| last | 3 s before the line that leaves about the time before the song's end | where the song ends |
+| last | 3 s before the line that leaves about the time of singing, up to the last sung note | where the song ends, outro and all |
 
+- The time counts singing: from the first note for the first song (a long intro does not use it up),
+  up to the last note for the last song (a long outro does not).
 - A cut that interrupts nobody (no other line, in a duet, running across it) beats a nearer one that does.
 - The picture and sound fade out over 3 s from the cut (the song plays on while it fades, but
   nothing in that stretch is scored) and the next song fades in over 3 s from its start. The last song does
@@ -35,7 +37,8 @@ Each song's lane is given only the lines of its slice, so the existing scoring p
 slice worth exactly 10,000 (`buildScoringPlan`). A singer's medley score is the mean of their
 songs' scores (`medleyScore`), so the maximum is always 10,000 however many songs there are.
 Song highscores, play counts and the song results screen are not touched; the medley's scores
-go to `medleyScoreboard.ts` (the renderer's local storage, best 50).
+go to `medleyScoreboard.ts` (the renderer's local storage): each singer's best score per kind of
+medley (9 x 20 s, 6 x 30 s, 4 x 40 s), so a singer is on the ranking at most three times.
 
 ## The results
 
@@ -50,7 +53,9 @@ part has. The numbers are in `medleyBars.ts` (`podiumOrder`, `playerInitials`, `
 
 - `SessionMode` has a `medley` member; `setMode('medley')` and `startSession('medley')` go to the
   `assign` phase, and `assignPlayers` draws the songs (`drawMedley` in `sessionStore.ts`) and goes
-  straight to `play` (there is no song-start transition: the first song's own countdown is it).
+  to `starting`: the usual start screen and 3-2-1 (with their sounds), headed "Medley" with what it
+  was drawn from beneath it (`medleyStartText.ts`), while the first song is warmed. When that is
+  done `beginSong` goes to `play`, as for any song.
 - `SessionPlay` renders `MedleyPlay` in that mode, so the pause menu, Back and the background-work
   pause behave as for any song. Restart in the pause menu restarts the song being sung.
 - `Sing` takes five optional props (`transformChart`, `skipLeadIn`, `controlRef`, `fadeGainRef`,
