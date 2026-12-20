@@ -12,6 +12,11 @@ interface ResultsConfettiProps {
   count?: number
   /** One design unit in px. The piece count is a hard cap; only each piece's size and travel scale with the screen. */
   scale?: number
+  /**
+   * Play whatever the reduced-motion setting says. The results screens leave it off, so a player who asked for
+   * less motion gets none; a screen whose whole point is its motion (the medley's rising bars) turns it on.
+   */
+  ignoreReducedMotion?: boolean
 }
 
 /**
@@ -20,12 +25,12 @@ interface ResultsConfettiProps {
  * engine. It unmounts itself once the last piece has fallen, or at once on skip,
  * so a results screen left open all night holds no confetti layers.
  */
-export function ResultsConfetti({ active, count = CONFETTI_COUNT, scale = 1 }: ResultsConfettiProps) {
+export function ResultsConfetti({ active, count = CONFETTI_COUNT, scale = 1, ignoreReducedMotion = false }: ResultsConfettiProps) {
   const reduceMotion = useReducedMotion()
   const [spent, setSpent] = useState(false)
   const pieces = useMemo(() => createConfetti(count), [count])
 
-  const running = active && !spent && !reduceMotion
+  const running = active && !spent && (ignoreReducedMotion || !reduceMotion)
 
   useEffect(() => {
     if (!running) return

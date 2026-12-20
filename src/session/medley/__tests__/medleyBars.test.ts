@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MEDLEY_BAR_FULL_RISE_MS, buildPlayerBar, playerInitials, podiumOrder } from '../medleyBars'
+import { medleyScore } from '../medleyPlan'
 
 describe('podiumOrder', () => {
   it('seats the winner in the middle, second on their left, third on their right', () => {
@@ -69,5 +70,35 @@ describe('buildPlayerBar', () => {
   it('is empty when nothing was sung', () => {
     expect(buildPlayerBar([null, null])).toEqual({ segments: [], totalPercent: 0, totalMs: 0 })
     expect(buildPlayerBar([]).totalMs).toBe(0)
+  })
+
+  describe('the score shown in each part of the bar', () => {
+    it('is the song\'s score over the number of songs, so a perfect medley shows 10,000 split evenly', () => {
+      expect(buildPlayerBar([9000, 8000]).segments.map((s) => s.shownScore)).toEqual([4500, 4000])
+      expect(buildPlayerBar([10000, 10000, 10000, 10000]).segments.map((s) => s.shownScore)).toEqual([2500, 2500, 2500, 2500])
+      // Still each song's own score underneath, for the tooltip.
+      expect(buildPlayerBar([9000, 8000]).segments.map((s) => s.score)).toEqual([9000, 8000])
+    })
+
+    it('adds up to exactly the medley score shown above the bar, whatever the rounding', () => {
+      const cases = [
+        [3333, 3333, 3334],
+        [1, 1, 1],
+        [7777, 1234, 9999, 4321, 5555, 8888],
+        [10000, 0, 0, 0, 0, 0, 0, 0, 1],
+        [123, 456, 789, 321, 654, 987, 111, 222, 333],
+      ]
+      for (const scores of cases) {
+        const shown = buildPlayerBar(scores).segments.map((s) => s.shownScore)
+        expect(shown.reduce((a, b) => a + b, 0)).toBe(medleyScore(scores))
+        // And no part is more than a point from its exact share.
+        shown.forEach((value, index) => expect(Math.abs(value - scores[index] / scores.length)).toBeLessThan(1))
+      }
+    })
+
+    it('counts only the songs that were played', () => {
+      const bar = buildPlayerBar([8000, null, 6000])
+      expect(bar.segments.map((s) => s.shownScore)).toEqual([4000, 3000])
+    })
   })
 })

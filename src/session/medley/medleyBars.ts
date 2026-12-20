@@ -34,8 +34,14 @@ export function playerInitials(name: string): string {
 
 export interface BarSegment {
   songIndex: number
-  /** The song's score, as sung. */
+  /** The song's score, as sung (out of 10,000). */
   score: number
+  /**
+   * What this song adds to the medley score: its score over the number of songs, as a whole number.
+   * The parts of a bar add up to exactly the total shown above it, so this is what the bar shows in
+   * the song's part.
+   */
+  shownScore: number
   /** How tall it stands in the bar, as a percentage of the full height (the bar's top is 10,000 on every song). */
   heightPercent: number
   /** When it starts rising and how long it takes, in ms from the start of the whole rise. */
@@ -52,6 +58,24 @@ export interface PlayerBar {
 }
 
 /**
+ * Each song's share of the medley score as whole numbers that add up to exactly the rounded mean
+ * (the largest remainders get the rounding): 9,000 and 8,000 over two songs are 4,500 and 4,000,
+ * which add up to the 8,500 above the bar.
+ */
+function shareOutMedleyScore(scores: readonly number[]): number[] {
+  if (scores.length === 0) return []
+  const total = Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length)
+  const shares = scores.map((score) => score / scores.length)
+  const wholes = shares.map((share) => Math.floor(share))
+  const missing = total - wholes.reduce((sum, whole) => sum + whole, 0)
+  const byRemainder = shares
+    .map((share, index) => ({ index, remainder: share - wholes[index] }))
+    .sort((a, b) => b.remainder - a.remainder || a.index - b.index)
+  for (let k = 0; k < Math.min(missing, byRemainder.length); k += 1) wholes[byRemainder[k].index] += 1
+  return wholes
+}
+
+/**
  * A player's bar: the songs' segments one on top of the other, each rising once
  * the one under it has. Every bar rises at the same speed from the same moment,
  * so the higher a bar finishes, the longer it was rising. A song that never
@@ -62,17 +86,22 @@ export function buildPlayerBar(
   songScores: readonly (number | null)[],
   fullRiseMs: number = MEDLEY_BAR_FULL_RISE_MS,
 ): PlayerBar {
-  const played = songScores.filter((score): score is number => score !== null).length
+  const playedScores = songScores.filter((score): score is number => score !== null)
+  const played = playedScores.length
+  const shown = shareOutMedleyScore(playedScores.map((score) => Math.min(MEDLEY_MAX_SCORE, Math.max(0, score))))
+  let playedSoFar = 0
   const segments: BarSegment[] = []
   let elapsed = 0
   let totalPercent = 0
   songScores.forEach((score, songIndex) => {
     if (score === null || played === 0) return
+    const shownScore = shown[playedSoFar]
+    playedSoFar += 1
     const clamped = Math.min(MEDLEY_MAX_SCORE, Math.max(0, score))
     const heightPercent = (clamped / (played * MEDLEY_MAX_SCORE)) * 100
     // Whole milliseconds, so the delays add up exactly and read cleanly.
     const durationMs = Math.round((heightPercent / 100) * fullRiseMs)
-    segments.push({ songIndex, score, heightPercent, delayMs: elapsed, durationMs })
+    segments.push({ songIndex, score, shownScore, heightPercent, delayMs: elapsed, durationMs })
     elapsed += durationMs
     totalPercent += heightPercent
   })

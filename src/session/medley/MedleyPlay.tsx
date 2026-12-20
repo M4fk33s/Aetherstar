@@ -1,8 +1,20 @@
 // The `play` phase of a medley: its songs one after the other, each a stretch of
-// the real song on the real stage, with the picture and the sound fading out and
-// the next song fading in. Scoring is the ordinary lane's, over just the lines
-// that stretch contains -- so each song is worth exactly 10,000 and the medley is
-// their mean (see medleyPlan.ts).
+// the real song on the real stage. Scoring is the ordinary lane's, over just the
+// lines that stretch contains -- so each song is worth exactly 10,000 and the
+// medley is their mean (see medleyPlan.ts).
+//
+// The change from one song to the next is a crossfade. A song that has been cut
+// fades out over three seconds; halfway through, the next song is started (hidden,
+// from a mute start) and fades in over three, so for the last stretch of the
+// outgoing fade both can be heard, and the loudness stays level along an
+// equal-power curve instead of dipping into a silence. The picture fades the same
+// way, the incoming one tied to its own sound.
+//
+// For that moment two stages are mounted. They share a few global stores and the
+// microphone claim, so the outgoing song is made to leave them alone first: its
+// lanes (and with them the microphone claim) come down 300 ms before the next
+// song is mounted, and its lyrics are hidden as the next one starts. Its score is
+// read before the next song's lanes reset the score store.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SongChart } from '../../contracts/types'
 import type { LibrarySong } from '../../library/types'
@@ -14,7 +26,24 @@ import { toAppMediaUrl } from '../../stage/media/resolveMediaPath'
 import { usePauseStore } from '../../stage/pause/pauseStore'
 import type { StageControl } from '../../stage/Stage'
 import { useSessionStore } from '../sessionStore'
-import { applySegmentPlan, fadeGainAt, planSegment, seededRandom, type MedleyRole } from './medleyPlan'
+import {
+  MEDLEY_GAMEPLAY_OFF_BEFORE_HANDOFF_MS,
+  MEDLEY_HANDOFF_AFTER_CUT_MS,
+  applySegmentPlan,
+  audioGainAt,
+  fadeGainAt,
+  planSegment,
+  seededRandom,
+  type MedleyRole,
+} from './medleyPlan'
+
+type SongScores = Record<string, number>
+
+function currentScores(): SongScores {
+  const scores: SongScores = {}
+  for (const player of useScoreStore.getState().players) scores[player.playerId] = player.score
+  return scores
+}
 
 interface MedleySegmentProps {
   song: LibrarySong
@@ -23,11 +52,16 @@ interface MedleySegmentProps {
   seconds: number
   seed: number
   assignedPlayerIds: string[]
-  /** Each singer's score on this song, or null when the song could not be loaded. */
-  onDone: (scores: Record<string, number> | null) => void
+  /**
+   * The song has been cut and has faded halfway: the next one starts now. Called once with this
+   * song's scores. Never called for a song that plays to its own end.
+   */
+  onHandoff: (scores: SongScores) => void
+  /** The song is over. Each singer's score on it, or null when it could not be loaded. */
+  onDone: (scores: SongScores | null) => void
 }
 
-function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds, onDone }: MedleySegmentProps) {
+function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds, onHandoff, onDone }: MedleySegmentProps) {
   const { status, chart } = useChartLoader(song.path)
   // The stretch is planned from the chart as loaded; the same chart and seed
   // always give the same stretch, so a re-render or a restart cuts it alike.
@@ -41,9 +75,16 @@ function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds,
   const controlRef = useRef<StageControl | null>(null)
   const frameRef = useRef<HTMLDivElement>(null)
   const doneRef = useRef(false)
+  const handedOffRef = useRef(false)
+  const lanesDownRef = useRef(false)
+  // Once the song has been cut and the next one is on its way: lanes down, lyrics hidden.
+  const [lanesDown, setLanesDown] = useState(false)
+  const [handedOff, setHandedOff] = useState(false)
+  const onHandoffRef = useRef(onHandoff)
+  onHandoffRef.current = onHandoff
 
   const finish = useCallback(
-    (scores: Record<string, number> | null) => {
+    (scores: SongScores | null) => {
       if (doneRef.current) return
       doneRef.current = true
       onDone(scores)
@@ -51,35 +92,44 @@ function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds,
     [onDone],
   )
 
-  const handleSongEnded = useCallback(() => {
-    const scores: Record<string, number> = {}
-    for (const player of useScoreStore.getState().players) scores[player.playerId] = player.score
-    finish(scores)
-  }, [finish])
+  const handleSongEnded = useCallback(() => finish(currentScores()), [finish])
 
   // A song that cannot be loaded is skipped, and counts for nobody.
   useEffect(() => {
     if (status === 'error') finish(null)
   }, [status, finish])
 
-  // The next song's chart and audio are read while this one plays, so the gap between them is the fade, not a load.
+  // The next song's chart and audio are read while this one plays, so starting it is not a load.
   useEffect(() => {
     if (!nextSong) return
     prefetchChart(nextSong.path)
     if (nextSong.mp3Path) void prefetchAudio(toAppMediaUrl(nextSong.mp3Path))
   }, [nextSong])
 
-  // The fade follows the song's own clock, so it is right however the song
-  // started, and holds still while the pause menu is up.
+  // The fades follow the song's own clock, so they are right however the song
+  // started, and hold still while the pause menu is up. The same clock says when
+  // the song has been cut for long enough to start the next one.
   useEffect(() => {
     if (!plan) return
     let frame = 0
     const tick = () => {
       const seconds = controlRef.current?.getTime()
       if (seconds !== undefined) {
-        const gain = fadeGainAt(plan, seconds * 1000)
-        fadeGainRef.current = gain
-        if (frameRef.current) frameRef.current.style.opacity = String(gain)
+        const ms = seconds * 1000
+        fadeGainRef.current = audioGainAt(plan, ms)
+        if (frameRef.current) frameRef.current.style.opacity = String(fadeGainAt(plan, ms))
+        if (plan.cutMs !== null) {
+          const handoffAt = plan.cutMs + MEDLEY_HANDOFF_AFTER_CUT_MS
+          if (!lanesDownRef.current && ms >= handoffAt - MEDLEY_GAMEPLAY_OFF_BEFORE_HANDOFF_MS) {
+            lanesDownRef.current = true
+            setLanesDown(true)
+          }
+          if (!handedOffRef.current && ms >= handoffAt) {
+            handedOffRef.current = true
+            setHandedOff(true)
+            onHandoffRef.current(currentScores())
+          }
+        }
       }
       frame = requestAnimationFrame(tick)
     }
@@ -88,7 +138,7 @@ function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds,
   }, [plan])
 
   return (
-    <div data-testid="medley-segment" className="relative h-full min-h-screen w-full bg-black">
+    <div data-testid="medley-segment" data-song={song.path} className="absolute inset-0">
       {plan && (
         <div
           ref={frameRef}
@@ -105,11 +155,19 @@ function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds,
             controlRef={controlRef}
             fadeGainRef={fadeGainRef}
             loadingFallback={null}
+            gameplayActive={!lanesDown}
+            chromeStyle={handedOff ? { visibility: 'hidden' } : undefined}
           />
         </div>
       )}
     </div>
   )
+}
+
+interface OutgoingSong {
+  index: number
+  /** The restart count it was handed off under: a restart from the pause menu drops it. */
+  restart: number
 }
 
 export function MedleyPlay() {
@@ -119,33 +177,71 @@ export function MedleyPlay() {
   // Restart from the pause menu starts the song being sung again, not the medley.
   const restartToken = usePauseStore((state) => state.restartToken)
   const [index, setIndex] = useState(0)
-  const songScoresRef = useRef<(Record<string, number> | null)[]>([])
+  // The song fading out, still mounted for its sound and picture while the next one fades in.
+  const [outgoing, setOutgoing] = useState<OutgoingSong | null>(null)
+  const songScoresRef = useRef<(SongScores | null)[]>([])
+  // Songs whose scores are in and whose successor has been started.
+  const handedOffRef = useRef(new Set<number>())
 
   const lastIndex = (plan?.songs.length ?? 1) - 1
+
+  const handleHandoff = useCallback(
+    (songIndex: number, scores: SongScores) => {
+      if (handedOffRef.current.has(songIndex)) return
+      handedOffRef.current.add(songIndex)
+      songScoresRef.current[songIndex] = scores
+      if (songIndex < lastIndex) {
+        setOutgoing({ index: songIndex, restart: restartToken })
+        setIndex(songIndex + 1)
+      }
+    },
+    [lastIndex, restartToken],
+  )
+
   const handleDone = useCallback(
-    (scores: Record<string, number> | null) => {
-      songScoresRef.current[index] = scores
-      if (index < lastIndex) setIndex(index + 1)
+    (songIndex: number, scores: SongScores | null) => {
+      if (handedOffRef.current.has(songIndex)) {
+        // A song that had already handed over: its tail is finished and it can go.
+        setOutgoing((current) => (current?.index === songIndex ? null : current))
+        return
+      }
+      // A song that ended on its own (the last, a short one, one that failed to load): straight on.
+      handedOffRef.current.add(songIndex)
+      songScoresRef.current[songIndex] = scores
+      if (songIndex < lastIndex) setIndex(songIndex + 1)
       else finishMedley(songScoresRef.current)
     },
-    [index, lastIndex, finishMedley],
+    [lastIndex, finishMedley],
   )
 
   if (!plan || plan.songs.length === 0) return null
-  const song = plan.songs[index]
-  const role: MedleyRole = index === 0 ? 'first' : index === lastIndex ? 'last' : 'middle'
 
-  return (
+  const roleOf = (songIndex: number): MedleyRole => (songIndex === 0 ? 'first' : songIndex === lastIndex ? 'last' : 'middle')
+  const segmentOf = (songIndex: number) => (
     <MedleySegment
-      key={`${index}-${restartToken}`}
-      song={song}
-      nextSong={plan.songs[index + 1] ?? null}
-      role={role}
+      key={`${songIndex}-${restartToken}`}
+      song={plan.songs[songIndex]}
+      nextSong={plan.songs[songIndex + 1] ?? null}
+      role={roleOf(songIndex)}
       seconds={plan.seconds}
       // Each song its own seed, the same one every time that song is planned.
-      seed={plan.seed + index * 7919}
+      seed={plan.seed + songIndex * 7919}
       assignedPlayerIds={assignedPlayerIds}
-      onDone={handleDone}
+      onHandoff={(scores) => handleHandoff(songIndex, scores)}
+      onDone={(scores) => handleDone(songIndex, scores)}
     />
+  )
+
+  // The outgoing song is drawn first, so the incoming one is on top of it. They are one keyed list,
+  // so a song that moves from "being sung" to "fading out" is the same mounted song, not a new one.
+  const segments = []
+  if (outgoing !== null && outgoing.restart === restartToken && outgoing.index !== index) {
+    segments.push(segmentOf(outgoing.index))
+  }
+  segments.push(segmentOf(index))
+  return (
+    <div data-testid="medley-play" className="relative h-full min-h-screen w-full bg-black">
+      {segments}
+    </div>
   )
 }

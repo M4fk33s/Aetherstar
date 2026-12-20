@@ -22,6 +22,17 @@ export const MEDLEY_SONG_COUNT: Record<MedleySeconds, number> = { 20: 9, 30: 6, 
 
 /** The picture and the sound fade out over this long, then the next song fades in over the same. */
 export const MEDLEY_FADE_MS = 3000
+/**
+ * How long after a song's cut the next one is started, while the first is still fading out: the
+ * two overlap for the rest of the fade. Half the fade, so the incoming song is half in as the
+ * outgoing one is half out.
+ */
+export const MEDLEY_HANDOFF_AFTER_CUT_MS = MEDLEY_FADE_MS / 2
+/**
+ * The outgoing song's lanes are taken down this long before the next song starts, so the two never
+ * hold the microphones at once. Nothing is sung in that stretch (the song was cut at a finished line).
+ */
+export const MEDLEY_GAMEPLAY_OFF_BEFORE_HANDOFF_MS = 300
 /** A song is cut at a finished line this close to its target length, either side. */
 export const MEDLEY_CUT_WINDOW_MS = 5000
 /** A later song starts this long before its first sung line: the fade-in is over when the singing starts. */
@@ -277,6 +288,25 @@ export function fadeGainAt(plan: MedleySegmentPlan, positionMs: number): number 
   if (plan.fadeIn) gain = Math.min(gain, (positionMs - plan.startMs) / MEDLEY_FADE_MS)
   if (plan.fadeOut && plan.cutMs !== null) gain = Math.min(gain, 1 - (positionMs - plan.cutMs) / MEDLEY_FADE_MS)
   return Math.min(1, Math.max(0, gain))
+}
+
+/**
+ * The song's volume at `positionMs` of its audio: the same fades as the picture's, but along an
+ * equal-power curve. Two songs overlapping on a linear fade dip in loudness in the middle (each at
+ * half level is only half the power); on this curve the outgoing and the incoming add up to the same
+ * loudness all the way through.
+ */
+export function audioGainAt(plan: MedleySegmentPlan, positionMs: number): number {
+  let gain = 1
+  if (plan.fadeIn) gain = Math.min(gain, Math.sin((Math.PI / 2) * fadeProgress((positionMs - plan.startMs) / MEDLEY_FADE_MS)))
+  if (plan.fadeOut && plan.cutMs !== null) {
+    gain = Math.min(gain, Math.cos((Math.PI / 2) * fadeProgress((positionMs - plan.cutMs) / MEDLEY_FADE_MS)))
+  }
+  return gain
+}
+
+function fadeProgress(fraction: number): number {
+  return Math.min(1, Math.max(0, fraction))
 }
 
 /** A player's medley score: the mean of their songs' scores, each of which is out of 10,000 -- so the medley is too. */

@@ -2,18 +2,25 @@
 // song. The winner stands in the middle, second on their left, third on their
 // right and so on outward; a bar's height at the end is the medley score, so the
 // bars show the standings. A singer's initials (and total) appear above their bar
-// once it has risen, and each song's score shows in its part of the bar once that
-// part has.
+// once it has risen, and what each song adds to the score shows in its part of the bar
+// once that part has (its score over the number of songs, so the parts add up to the
+// total above the bar). When the winner's initials appear the crown lands on them and the
+// confetti bursts, as on the other results screens.
+//
+// This screen animates whatever the reduced-motion setting says: the rising bars
+// are what it is for, and the crown and confetti belong to the moment they end.
 import { useEffect, useMemo, useState } from 'react'
-import { useReducedMotion } from 'framer-motion'
 import type { MedleyPlayerResult } from '../types'
 import { useT } from '../../i18n'
 import { BackButton } from '../../scenes/SceneHeader'
-import { du } from '../../scenes/designUnits'
+import { du, useDesignScale } from '../../scenes/designUnits'
 import { usePlayersStore } from '../../players/store'
 import { useSessionStore } from '../sessionStore'
 import { SessionButton } from '../SessionButton'
 import { SESSION_COLORS, TEXT, displayType, neutralChipStyle, sessionScreenStyle } from '../sessionTheme'
+import { ResultsConfetti } from '../ResultsConfetti'
+import { Crown } from '../results/Crown'
+import { CROWN_BOX_UNITS } from '../resultsAssets'
 import { buildPlayerBar, playerInitials, podiumOrder, type PlayerBar } from './medleyBars'
 import { MEDLEY_MAX_SCORE } from './medleyPlan'
 
@@ -23,6 +30,10 @@ const REVEAL_FADE_MS = 300
 /** How tall the tallest possible bar stands. */
 const TRACK_HEIGHT = `min(50vh, ${du(500)})`
 const FALLBACK_COLOR = 'oklch(0.78 0.19 195)'
+/** How round a bar's top corners are: a little, not a pill. */
+const BAR_CORNER_RADIUS = du(8)
+/** The crown sits just above the initials: its own height and a small gap, in design units. */
+const CROWN_ABOVE_INITIALS_UNITS = -(CROWN_BOX_UNITS.height + 4)
 
 interface PodiumColumnProps {
   player: MedleyPlayerResult
@@ -31,13 +42,19 @@ interface PodiumColumnProps {
   color: string
   songTitles: string[]
   risen: boolean
-  animate: boolean
+  /** The winner wears the crown once it is time (see MedleyResults). */
+  crowned: boolean
 }
 
-function PodiumColumn({ player, rank, bar, color, songTitles, risen, animate }: PodiumColumnProps) {
+/** A segment's height as a share of the full track. Not a percentage: the bar's rounded wrapper has no height of its own to take a share of. */
+function shareOfTrack(percent: number): string {
+  return `calc(${TRACK_HEIGHT} * ${percent / 100})`
+}
+
+function PodiumColumn({ player, rank, bar, color, songTitles, risen, crowned }: PodiumColumnProps) {
   const reveal = (afterMs: number) => ({
     opacity: risen ? 1 : 0,
-    transition: animate ? `opacity ${REVEAL_FADE_MS}ms ease ${afterMs}ms` : 'none',
+    transition: `opacity ${REVEAL_FADE_MS}ms ease ${afterMs}ms`,
   })
 
   return (
@@ -48,14 +65,15 @@ function PodiumColumn({ player, rank, bar, color, songTitles, risen, animate }: 
       className="flex min-w-0 flex-1 flex-col items-center justify-end"
       style={{ maxWidth: du(170) }}
     >
-      {/* Not there until the bar is: who it is, and what it came to. */}
+      {/* Not there until the bar is: who it is, and what it came to. `relative` because the crown lands on it. */}
       <div
         data-testid="medley-results-initials"
         data-reveal-ms={bar.totalMs}
-        className="flex flex-col items-center"
+        className="relative flex flex-col items-center"
         style={{ ...reveal(bar.totalMs), marginBottom: du(10), gap: du(2) }}
         title={player.name}
       >
+        {crowned && <Crown reduceMotion={false} topUnits={CROWN_ABOVE_INITIALS_UNITS} />}
         <span style={displayType(40, { color: rank === 1 ? SESSION_COLORS.gold : undefined })}>{playerInitials(player.name)}</span>
         <span
           data-testid="medley-results-score"
@@ -70,8 +88,12 @@ function PodiumColumn({ player, rank, bar, color, songTitles, risen, animate }: 
         className="relative w-full"
         style={{ height: TRACK_HEIGHT, borderBottom: `${du(3)} solid ${TEXT.tertiary}` }}
       >
-        {/* As tall as the track, so a segment's percentage is a share of the full height. */}
-        <div data-testid="medley-results-bar" className="absolute inset-0 flex flex-col-reverse overflow-hidden">
+        {/* The bar is as tall as its segments and rounded at the top, so the corners follow the rising edge. */}
+        <div
+          data-testid="medley-results-bar"
+          className="absolute inset-x-0 bottom-0 flex flex-col-reverse overflow-hidden"
+          style={{ borderTopLeftRadius: BAR_CORNER_RADIUS, borderTopRightRadius: BAR_CORNER_RADIUS }}
+        >
           {bar.segments.map((segment) => (
             <div
               key={segment.songIndex}
@@ -79,14 +101,16 @@ function PodiumColumn({ player, rank, bar, color, songTitles, risen, animate }: 
               data-song-index={segment.songIndex}
               data-delay-ms={segment.delayMs}
               data-duration-ms={segment.durationMs}
+              data-height-percent={segment.heightPercent}
+              // The tooltip gives the song's own score; the part of the bar shows what it adds to the total.
               title={`${songTitles[segment.songIndex] ?? ''}: ${segment.score.toLocaleString()}`}
               className="flex w-full items-center justify-center overflow-hidden"
               style={{
-                height: risen ? `${segment.heightPercent}%` : '0%',
+                height: shareOfTrack(risen ? segment.heightPercent : 0),
                 // Alternate shades, so the songs of a bar can be told apart.
                 background: `color-mix(in oklab, ${color}, black ${segment.songIndex % 2 === 0 ? 0 : 24}%)`,
                 color: SESSION_COLORS.ink,
-                transition: animate ? `height ${segment.durationMs}ms linear ${segment.delayMs}ms` : 'none',
+                transition: `height ${segment.durationMs}ms linear ${segment.delayMs}ms`,
                 minHeight: 0,
               }}
             >
@@ -101,7 +125,7 @@ function PodiumColumn({ player, rank, bar, color, songTitles, risen, animate }: 
                   ...reveal(segment.delayMs + segment.durationMs),
                 }}
               >
-                {segment.score.toLocaleString()}
+                {segment.shownScore.toLocaleString()}
               </span>
             </div>
           ))}
@@ -117,19 +141,16 @@ export function MedleyResults() {
   const medleyAgain = useSessionStore((state) => state.medleyAgain)
   const endSession = useSessionStore((state) => state.endSession)
   const roster = usePlayersStore((state) => state.players)
-  const reduceMotion = useReducedMotion() ?? false
+  // One design unit in px, for the confetti's travel.
+  const scale = useDesignScale()
 
-  // Everything starts at rest and rises a moment after the screen appears; with
-  // reduced motion it simply stands there.
-  const [risen, setRisen] = useState(reduceMotion)
+  // Everything starts at rest and rises a moment after the screen appears -- whatever the
+  // reduced-motion setting says.
+  const [risen, setRisen] = useState(false)
   useEffect(() => {
-    if (reduceMotion) {
-      setRisen(true)
-      return
-    }
     const timer = setTimeout(() => setRisen(true), START_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [reduceMotion])
+  }, [])
 
   const columns = useMemo(() => {
     if (!result) return []
@@ -141,6 +162,15 @@ export function MedleyResults() {
       color: roster.find((profile) => profile.id === player.playerId)?.color ?? FALLBACK_COLOR,
     }))
   }, [result, roster])
+
+  // The winner's bar is the tallest, so theirs are the last initials to appear: that is the moment of the celebration.
+  const celebrateAfterMs = columns.length === 0 ? null : START_DELAY_MS + (columns.find((column) => column.rank === 1)?.bar.totalMs ?? 0)
+  const [celebrating, setCelebrating] = useState(false)
+  useEffect(() => {
+    if (celebrateAfterMs === null) return
+    const timer = setTimeout(() => setCelebrating(true), celebrateAfterMs)
+    return () => clearTimeout(timer)
+  }, [celebrateAfterMs])
 
   return (
     <div
@@ -156,7 +186,9 @@ export function MedleyResults() {
         </span>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col justify-end gap-6">
+      {/* `relative` because the confetti anchors to the top of this area and falls across the podium. */}
+      <div className="relative flex min-h-0 flex-1 flex-col justify-end gap-6">
+        <ResultsConfetti active={celebrating} scale={scale} ignoreReducedMotion />
         {!result || result.players.length === 0 ? (
           <p style={{ fontSize: `max(1rem, ${du(24)})`, color: TEXT.secondary }}>{t('results.empty')}</p>
         ) : (
@@ -171,7 +203,7 @@ export function MedleyResults() {
                   color={color}
                   songTitles={result.songs.map((song) => song.title)}
                   risen={risen}
-                  animate={!reduceMotion}
+                  crowned={celebrating && rank === 1}
                 />
               ))}
             </div>

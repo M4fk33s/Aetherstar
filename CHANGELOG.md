@@ -66,6 +66,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The medley results screen now always animates, whatever the reduced-motion setting says: the bars rise, the
+  initials fade in as they finish and the winner's celebration plays. The bars are slightly rounded at the top.
+  When the winner's initials appear the crown lands on them and the confetti bursts, as on the other results
+  screens (`ResultsConfetti` takes `ignoreReducedMotion` for this; the other screens keep following the setting).
+  The crown's image no longer shrinks over a narrow element (`max-width: none`).
 - The raster warm-up now also runs when the app starts (`AppRasterWarmUp`, mounted in `App.tsx`), not only
   when the first song opens: the GPU keeps the shader programs it has built for as long as it lives, but
   Chromium's on-disk cache only covers part of building them (measured: ANGLE's translations are served
@@ -149,6 +154,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keeping the previous search and filters.
 
 ## [1.1.1] - 2026-10-29
+- The change from one medley song to the next is now a crossfade: the next song starts half way
+  through the outgoing song's fade-out, so the two overlap for the last 1.5 s instead of leaving a
+  silence, and the sound follows an equal-power curve so the loudness stays level. The picture still
+  fades out and in as before.
 
 ### Changed
 

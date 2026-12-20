@@ -3,10 +3,13 @@ import type { SongChart } from '../../../contracts/types'
 import {
   MEDLEY_CUT_WINDOW_MS,
   MEDLEY_FADE_MS,
+  MEDLEY_GAMEPLAY_OFF_BEFORE_HANDOFF_MS,
+  MEDLEY_HANDOFF_AFTER_CUT_MS,
   MEDLEY_LEAD_IN_MS,
   MEDLEY_MAX_SCORE,
   MEDLEY_SONG_COUNT,
   applySegmentPlan,
+  audioGainAt,
   fadeGainAt,
   lineSpans,
   medleyScore,
@@ -208,5 +211,49 @@ describe('medleyScore', () => {
     expect(medleyScore([9000, 8000, 7000])).toBe(8000)
     expect(medleyScore([])).toBe(0)
     expect(medleyScore([20000, 10000])).toBe(10000)
+  })
+})
+
+describe('audioGainAt', () => {
+  const plan = planSegment(chartOf(60), 'middle', 30, seededRandom(7))
+
+  it('rises and falls along an equal-power curve, so an overlap keeps its loudness', () => {
+    // Half way through a fade each song is at 1/sqrt(2): the two together are as loud as one at full level.
+    expect(audioGainAt(plan, plan.startMs)).toBe(0)
+    expect(audioGainAt(plan, plan.startMs + MEDLEY_FADE_MS / 2)).toBeCloseTo(Math.SQRT1_2, 9)
+    expect(audioGainAt(plan, plan.startMs + MEDLEY_FADE_MS)).toBe(1)
+    expect(audioGainAt(plan, plan.cutMs!)).toBe(1)
+    expect(audioGainAt(plan, plan.cutMs! + MEDLEY_FADE_MS / 2)).toBeCloseTo(Math.SQRT1_2, 9)
+    expect(audioGainAt(plan, plan.cutMs! + MEDLEY_FADE_MS)).toBeCloseTo(0, 9)
+  })
+
+  it('keeps the combined power level through a full overlap of two songs', () => {
+    // Both fades side by side over the same span (as if they started together): power sums to 1 throughout.
+    for (let elapsed = 0; elapsed <= MEDLEY_FADE_MS; elapsed += 100) {
+      const outgoing = audioGainAt(plan, plan.cutMs! + elapsed)
+      const incoming = audioGainAt(plan, plan.startMs + elapsed)
+      expect(outgoing ** 2 + incoming ** 2).toBeCloseTo(1, 9)
+    }
+  })
+
+  it('stays between silence and full level', () => {
+    for (let offset = -1000; offset <= MEDLEY_FADE_MS + 1000; offset += 250) {
+      const gain = audioGainAt(plan, plan.startMs + offset)
+      expect(gain).toBeGreaterThanOrEqual(0)
+      expect(gain).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('does not fade the first song in nor the last song out', () => {
+    expect(audioGainAt(planSegment(chartOf(60), 'first', 30, seededRandom(1)), 0)).toBe(1)
+    expect(audioGainAt(planSegment(chartOf(60), 'last', 30, seededRandom(1)), SONG_END_MS)).toBe(1)
+  })
+})
+
+describe('the hand-over', () => {
+  it('starts the next song half way through the outgoing fade, with the lanes down before that', () => {
+    expect(MEDLEY_HANDOFF_AFTER_CUT_MS).toBe(MEDLEY_FADE_MS / 2)
+    expect(MEDLEY_GAMEPLAY_OFF_BEFORE_HANDOFF_MS).toBeGreaterThan(0)
+    expect(MEDLEY_GAMEPLAY_OFF_BEFORE_HANDOFF_MS).toBeLessThan(MEDLEY_HANDOFF_AFTER_CUT_MS)
   })
 })

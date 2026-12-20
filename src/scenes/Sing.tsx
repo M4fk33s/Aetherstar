@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { SongChart } from '../contracts/types'
 import { logSongLoad, logSongLoadError } from '../diagnostics/log'
 import { GlassErrorState } from '../design/primitives/GlassErrorState'
@@ -30,6 +30,13 @@ interface SingProps {
   fadeGainRef?: { current: number }
   /** Shown instead of the song-loading card while the chart loads (the medley keeps its screen black). */
   loadingFallback?: ReactNode
+  /**
+   * False takes the lanes down (and with them the microphone claim) while the song's picture and
+   * sound play on: the medley does this to a song that has been cut, as the next one starts.
+   */
+  gameplayActive?: boolean
+  /** Extra style on the song card and lyrics layer (the medley hides them on a song that has been cut). */
+  chromeStyle?: CSSProperties
 }
 
 export function Sing({
@@ -41,6 +48,8 @@ export function Sing({
   controlRef,
   fadeGainRef,
   loadingFallback,
+  gameplayActive = true,
+  chromeStyle,
 }: SingProps = {}) {
   const t = useT()
   const [fixturePath, setFixturePath] = useState<string | null>(null)
@@ -106,16 +115,21 @@ export function Sing({
         skipLeadIn={skipLeadIn}
         controlRef={controlRef}
         fadeGainRef={fadeGainRef}
-        // Always mounted: gameplay starts the captures its lanes read and
-        // reports mic health in each singer's own lane.
-        overlay={(clock) => (
-          <MultiplayerGameplay
-            meta={chart.meta}
-            lines={chart.lines}
-            beatPosition={clock.beatPosition}
-            assignedPlayerIds={assignedPlayerIds}
-          />
-        )}
+        chromeStyle={chromeStyle}
+        // Always mounted (but for a medley song that has been cut): gameplay starts the captures
+        // its lanes read and reports mic health in each singer's own lane.
+        overlay={
+          gameplayActive
+            ? (clock) => (
+                <MultiplayerGameplay
+                  meta={chart.meta}
+                  lines={chart.lines}
+                  beatPosition={clock.beatPosition}
+                  assignedPlayerIds={assignedPlayerIds}
+                />
+              )
+            : undefined
+        }
       />
     )
   }

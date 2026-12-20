@@ -28,6 +28,14 @@ Planning lives in `src/session/medley/medleyPlan.ts` (pure; tested in `__tests__
 - The picture and sound fade out over 3 s from the cut (the song plays on while it fades, but
   nothing in that stretch is scored) and the next song fades in over 3 s from its start. The last song does
   not fade out; the first does not fade in.
+- The songs overlap: half way through the outgoing fade (1.5 s after the cut) the next song is
+  started, so for the last 1.5 s of the fade-out both are heard. The sound follows an equal-power curve
+  (`audioGainAt`), so the loudness stays level through the overlap; the picture fades linearly
+  (`fadeGainAt`), the incoming one tied to its own sound. This is `MedleyPlay`: for that moment two
+  stages are mounted, so the outgoing song's lanes (and with them the microphone claim) are taken
+  down 300 ms before the next one is mounted, its lyrics are hidden as the next one starts, and its
+  score is read before the next song's lanes reset the score store. A song that cannot be cut (too
+  short) or that ends on its own simply hands over to the next one without an overlap.
 - A song too short for its slot is sung from where it can to where it ends. A song that cannot
   be loaded is skipped and counts for nobody.
 
@@ -46,8 +54,8 @@ One bar per singer, side by side, all rising at the same speed from the same mom
 first, then song 2's on top of it, and so on, so a bar's final height is its medley score over 10,000
 and the winner's bar rises longest. The winner stands in the middle, second on their left, third on
 their right, and so on outward (8 6 4 2 1 3 5 7 with eight singers). A singer's initials and total
-appear above their bar once it has risen; each song's score appears in its part of the bar once that
-part has. The numbers are in `medleyBars.ts` (`podiumOrder`, `playerInitials`, `buildPlayerBar`).
+appear above their bar once it has risen; what each song adds to the score (its score over the number of
+songs, so the parts add up to the total above the bar) appears in its part of the bar once that part has. The numbers are in `medleyBars.ts` (`podiumOrder`, `playerInitials`, `buildPlayerBar`).
 
 ## Where it hooks into the rest
 

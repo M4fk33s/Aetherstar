@@ -131,4 +131,14 @@ describe('ResultsConfetti', () => {
     render(<ResultsConfetti active />)
     expect(screen.queryByTestId('results-confetti')).not.toBeInTheDocument()
   })
+
+  it('plays under reduced motion for a screen that asks to ignore the setting, and still unmounts itself', () => {
+    mocks.reducedMotion = true
+    render(<ResultsConfetti active ignoreReducedMotion />)
+    expect(screen.getByTestId('results-confetti')).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(BEAT_DURATIONS.confettiLifetimeMs + 1)
+    })
+    expect(screen.queryByTestId('results-confetti')).not.toBeInTheDocument()
+  })
 })
