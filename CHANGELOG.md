@@ -66,6 +66,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The medley results screen got a pass: the bars are wider the fewer singers there are (3x the old width for one or
+  two singers, 2x for three or four, 1.25x for more; `medleyBarMaxWidthUnits`), they rise slower, at a fixed 500
+  medley points per second for everyone (`MEDLEY_BAR_POINTS_PER_SECOND`; a bar with fewer points is simply done
+  sooner), the initials and totals fade in only once every bar is up, and each time a song's part of a bar has
+  finished rising the whole bar hops: it grows about 10 design units and settles back (`pulseScale`).
 - The medley results screen now always animates, whatever the reduced-motion setting says: the bars rise, the
   initials fade in as they finish and the winner's celebration plays. The bars are slightly rounded at the top.
   When the winner's initials appear the crown lands on them and the confetti bursts, as on the other results

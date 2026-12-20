@@ -50,12 +50,14 @@ medley (9 x 20 s, 6 x 30 s, 4 x 40 s), so a singer is on the ranking at most thr
 
 ## The results
 
-One bar per singer, side by side, all rising at the same speed from the same moment: song 1's part
-first, then song 2's on top of it, and so on, so a bar's final height is its medley score over 10,000
-and the winner's bar rises longest. The winner stands in the middle, second on their left, third on
+One bar per singer, side by side, all rising at the same speed (500 medley points per second) from the
+same moment: song 1's part first, then song 2's on top of it, and so on, so a bar's final height is its
+medley score over 10,000 and the winner's bar rises longest. The bars are wider the fewer singers
+there are (up to 3x the old width for one or two, 2x for three or four, 1.25x for more), and each time
+a song's part of a bar has finished rising the whole bar hops a few pixels. The winner stands in the middle, second on their left, third on
 their right, and so on outward (8 6 4 2 1 3 5 7 with eight singers). A singer's initials and total
-appear above their bar once it has risen; what each song adds to the score (its score over the number of
-songs, so the parts add up to the total above the bar) appears in its part of the bar once that part has. The numbers are in `medleyBars.ts` (`podiumOrder`, `playerInitials`, `buildPlayerBar`).
+appear above their bars once every bar has risen, all at once; what each song adds to the score (its score over the number of
+songs, so the parts add up to the total above the bar) appears in its part of the bar once that part has. The numbers are in `medleyBars.ts` (`podiumOrder`, `playerInitials`, `buildPlayerBar`, `medleyBarMaxWidthUnits`, `namesRevealMs`, `pulseScale`).
 
 ## Where it hooks into the rest
 

@@ -4,12 +4,14 @@
 // bars show the standings. A singer's initials (and total) appear above their bar
 // once it has risen, and what each song adds to the score shows in its part of the bar
 // once that part has (its score over the number of songs, so the parts add up to the
-// total above the bar). When the winner's initials appear the crown lands on them and the
-// confetti bursts, as on the other results screens.
+// total above the bar). Every time such a part has finished rising the whole bar hops a little.
+// The bars are wider the fewer singers there are, and the initials only fade in once every bar
+// is up. When they appear the crown lands on the winner's and the confetti bursts, as on the
+// other results screens.
 //
 // This screen animates whatever the reduced-motion setting says: the rising bars
 // are what it is for, and the crown and confetti belong to the moment they end.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type TransitionEvent } from 'react'
 import type { MedleyPlayerResult } from '../types'
 import { useT } from '../../i18n'
 import { BackButton } from '../../scenes/SceneHeader'
@@ -21,7 +23,7 @@ import { SESSION_COLORS, TEXT, displayType, neutralChipStyle, sessionScreenStyle
 import { ResultsConfetti } from '../ResultsConfetti'
 import { Crown } from '../results/Crown'
 import { CROWN_BOX_UNITS } from '../resultsAssets'
-import { buildPlayerBar, playerInitials, podiumOrder, type PlayerBar } from './medleyBars'
+import { buildPlayerBar, medleyBarMaxWidthUnits, namesRevealMs, playerInitials, podiumOrder, pulseScale, type PlayerBar } from './medleyBars'
 import { MEDLEY_MAX_SCORE } from './medleyPlan'
 
 /** A pause before anything rises, so the screen is seen before it moves. */
@@ -32,6 +34,9 @@ const TRACK_HEIGHT = `min(50vh, ${du(500)})`
 const FALLBACK_COLOR = 'oklch(0.78 0.19 195)'
 /** How round a bar's top corners are: a little, not a pill. */
 const BAR_CORNER_RADIUS = du(8)
+/** How much a bar grows, in design units, in the hop it makes each time a song's part has risen. */
+const PULSE_GROW_UNITS = 10
+const PULSE_MS = 320
 /** The crown sits just above the initials: its own height and a small gap, in design units. */
 const CROWN_ABOVE_INITIALS_UNITS = -(CROWN_BOX_UNITS.height + 4)
 
@@ -42,6 +47,12 @@ interface PodiumColumnProps {
   color: string
   songTitles: string[]
   risen: boolean
+  /** How wide the column may be, in design units (it depends on the number of singers). */
+  maxWidthUnits: number
+  /** When the initials and total fade in: once every bar is up, in ms from the start of the rise. */
+  revealNamesMs: number
+  /** One design unit in px, for the size of the hop. */
+  unitPx: number
   /** The winner wears the crown once it is time (see MedleyResults). */
   crowned: boolean
 }
@@ -51,7 +62,27 @@ function shareOfTrack(percent: number): string {
   return `calc(${TRACK_HEIGHT} * ${percent / 100})`
 }
 
-function PodiumColumn({ player, rank, bar, color, songTitles, risen, crowned }: PodiumColumnProps) {
+function PodiumColumn({ player, rank, bar, color, songTitles, risen, maxWidthUnits, revealNamesMs, unitPx, crowned }: PodiumColumnProps) {
+  const barRef = useRef<HTMLDivElement>(null)
+
+  // A short hop of the whole bar, from its foot: it grows a few pixels and settles back. Run when a
+  // part of it has finished rising; measured then, as the bar has grown since the last one.
+  const hop = (event: TransitionEvent<HTMLDivElement>) => {
+    // Only the part's own rise, not the fade of the score inside it.
+    if (event.target !== event.currentTarget) return
+    const element = barRef.current
+    if (!element || typeof element.animate !== 'function') return
+    const { x, y } = pulseScale(element.offsetWidth, element.offsetHeight, PULSE_GROW_UNITS * unitPx)
+    element.animate(
+      [
+        { transform: 'scale(1, 1)', easing: 'ease-out' },
+        { transform: `scale(${x}, ${y})`, easing: 'ease-in-out', offset: 0.35 },
+        { transform: 'scale(1, 1)' },
+      ],
+      { duration: PULSE_MS },
+    )
+  }
+
   const reveal = (afterMs: number) => ({
     opacity: risen ? 1 : 0,
     transition: `opacity ${REVEAL_FADE_MS}ms ease ${afterMs}ms`,
@@ -63,14 +94,14 @@ function PodiumColumn({ player, rank, bar, color, songTitles, risen, crowned }: 
       data-rank={rank}
       data-player-id={player.playerId}
       className="flex min-w-0 flex-1 flex-col items-center justify-end"
-      style={{ maxWidth: du(170) }}
+      style={{ maxWidth: du(maxWidthUnits) }}
     >
-      {/* Not there until the bar is: who it is, and what it came to. `relative` because the crown lands on it. */}
+      {/* Not there until every bar is up: who it is, and what it came to. `relative` because the crown lands on it. */}
       <div
         data-testid="medley-results-initials"
-        data-reveal-ms={bar.totalMs}
+        data-reveal-ms={revealNamesMs}
         className="relative flex flex-col items-center"
-        style={{ ...reveal(bar.totalMs), marginBottom: du(10), gap: du(2) }}
+        style={{ ...reveal(revealNamesMs), marginBottom: du(10), gap: du(2) }}
         title={player.name}
       >
         {crowned && <Crown reduceMotion={false} topUnits={CROWN_ABOVE_INITIALS_UNITS} />}
@@ -90,9 +121,10 @@ function PodiumColumn({ player, rank, bar, color, songTitles, risen, crowned }: 
       >
         {/* The bar is as tall as its segments and rounded at the top, so the corners follow the rising edge. */}
         <div
+          ref={barRef}
           data-testid="medley-results-bar"
           className="absolute inset-x-0 bottom-0 flex flex-col-reverse overflow-hidden"
-          style={{ borderTopLeftRadius: BAR_CORNER_RADIUS, borderTopRightRadius: BAR_CORNER_RADIUS }}
+          style={{ borderTopLeftRadius: BAR_CORNER_RADIUS, borderTopRightRadius: BAR_CORNER_RADIUS, transformOrigin: '50% 100%' }}
         >
           {bar.segments.map((segment) => (
             <div
@@ -105,6 +137,7 @@ function PodiumColumn({ player, rank, bar, color, songTitles, risen, crowned }: 
               // The tooltip gives the song's own score; the part of the bar shows what it adds to the total.
               title={`${songTitles[segment.songIndex] ?? ''}: ${segment.score.toLocaleString()}`}
               className="flex w-full items-center justify-center overflow-hidden"
+              onTransitionEnd={hop}
               style={{
                 height: shareOfTrack(risen ? segment.heightPercent : 0),
                 // Alternate shades, so the songs of a bar can be told apart.
@@ -163,8 +196,10 @@ export function MedleyResults() {
     }))
   }, [result, roster])
 
-  // The winner's bar is the tallest, so theirs are the last initials to appear: that is the moment of the celebration.
-  const celebrateAfterMs = columns.length === 0 ? null : START_DELAY_MS + (columns.find((column) => column.rank === 1)?.bar.totalMs ?? 0)
+  // The initials wait for the slowest bar (the winner's, the tallest), so they all appear together once every
+  // bar is up: that is also the moment of the celebration.
+  const allRisenMs = useMemo(() => namesRevealMs(columns.map((column) => column.bar)), [columns])
+  const celebrateAfterMs = columns.length === 0 ? null : START_DELAY_MS + allRisenMs
   const [celebrating, setCelebrating] = useState(false)
   useEffect(() => {
     if (celebrateAfterMs === null) return
@@ -203,6 +238,9 @@ export function MedleyResults() {
                   color={color}
                   songTitles={result.songs.map((song) => song.title)}
                   risen={risen}
+                  maxWidthUnits={medleyBarMaxWidthUnits(columns.length)}
+                  revealNamesMs={allRisenMs}
+                  unitPx={scale}
                   crowned={celebrating && rank === 1}
                 />
               ))}

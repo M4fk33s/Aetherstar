@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { MEDLEY_BAR_FULL_RISE_MS, buildPlayerBar, playerInitials, podiumOrder } from '../medleyBars'
+import {
+  MEDLEY_BAR_FULL_RISE_MS,
+  MEDLEY_BAR_POINTS_PER_SECOND,
+  buildPlayerBar,
+  medleyBarMaxWidthUnits,
+  namesRevealMs,
+  playerInitials,
+  podiumOrder,
+  pulseScale,
+} from '../medleyBars'
 import { medleyScore } from '../medleyPlan'
 
 describe('podiumOrder', () => {
@@ -100,5 +109,48 @@ describe('buildPlayerBar', () => {
       const bar = buildPlayerBar([8000, null, 6000])
       expect(bar.segments.map((s) => s.shownScore)).toEqual([4000, 3000])
     })
+  })
+})
+
+describe('the speed of the rise', () => {
+  it('is a fixed 500 medley points per second for every singer', () => {
+    expect(MEDLEY_BAR_POINTS_PER_SECOND).toBe(500)
+    expect(MEDLEY_BAR_FULL_RISE_MS).toBe(20000)
+    // 8,500 points: 17 s. 2,500 points: 5 s.
+    expect(buildPlayerBar([9000, 8000]).totalMs).toBe(17000)
+    expect(buildPlayerBar([3000, 2000]).totalMs).toBe(5000)
+    // Each part takes what it adds to the total (its shown score) over 500 per second.
+    const bar = buildPlayerBar([9000, 8000])
+    expect(bar.segments.map((s) => s.durationMs)).toEqual(bar.segments.map((s) => (s.shownScore / 500) * 1000))
+  })
+})
+
+describe('medleyBarMaxWidthUnits', () => {
+  it('is 3x the old 170 units for one or two singers, 2x for three or four, 1.25x for more', () => {
+    expect([1, 2].map(medleyBarMaxWidthUnits)).toEqual([510, 510])
+    expect([3, 4].map(medleyBarMaxWidthUnits)).toEqual([340, 340])
+    expect([5, 6, 7, 8].map(medleyBarMaxWidthUnits)).toEqual([212.5, 212.5, 212.5, 212.5])
+  })
+})
+
+describe('namesRevealMs', () => {
+  it('is when the slowest bar is up, so no one\'s initials show before that', () => {
+    const bars = [buildPlayerBar([3000, 2000]), buildPlayerBar([9000, 8000]), buildPlayerBar([5000, 4000])]
+    expect(namesRevealMs(bars)).toBe(17000)
+    expect(namesRevealMs([])).toBe(0)
+  })
+})
+
+describe('pulseScale', () => {
+  it('grows the bar by the given pixels each way', () => {
+    const { x, y } = pulseScale(340, 200, 10)
+    expect(340 * x - 340).toBeCloseTo(10, 9)
+    expect(200 * y - 200).toBeCloseTo(10, 9)
+  })
+
+  it('does not blow up a very short bar, or one that is not there yet', () => {
+    expect(pulseScale(340, 4, 10).y).toBe(1.5)
+    expect(pulseScale(340, 0, 10).y).toBe(1)
+    expect(pulseScale(0, 0, 10)).toEqual({ x: 1, y: 1 })
   })
 })

@@ -1,8 +1,45 @@
 // The numbers behind the medley results' bars. Pure, so they can be tested.
 import { MEDLEY_MAX_SCORE } from './medleyPlan'
 
-/** How long a bar that would reach the very top takes to rise. Every bar rises at this one speed. */
-export const MEDLEY_BAR_FULL_RISE_MS = 7000
+/**
+ * How fast every bar rises, in medley points per second (the numbers shown in the parts of a bar, which
+ * add up to the total above it). One fixed speed for every singer, so a bar with fewer points is done
+ * sooner. It used to be 10,000 points in 7 s (about 1,430 per second); 500 is slower than that, so it applies.
+ */
+export const MEDLEY_BAR_POINTS_PER_SECOND = 500
+
+/** How long a bar that would reach the very top (10,000) takes to rise at that speed. */
+export const MEDLEY_BAR_FULL_RISE_MS = (MEDLEY_MAX_SCORE / MEDLEY_BAR_POINTS_PER_SECOND) * 1000
+
+/** How wide a bar could stand at most with the old fixed size, in design units: the base of the sizes below. */
+const MEDLEY_BAR_BASE_WIDTH_UNITS = 170
+
+/**
+ * How wide a bar may be, in design units, by the number of singers: 3x the old width for one or two,
+ * 2x for three or four, 1.25x for more (which is about what eight still fit on a 1920 wide screen; the
+ * columns shrink a little by themselves where they do not).
+ */
+export function medleyBarMaxWidthUnits(playerCount: number): number {
+  if (playerCount <= 2) return MEDLEY_BAR_BASE_WIDTH_UNITS * 3
+  if (playerCount <= 4) return MEDLEY_BAR_BASE_WIDTH_UNITS * 2
+  return MEDLEY_BAR_BASE_WIDTH_UNITS * 1.25
+}
+
+/**
+ * When the initials and totals may appear: once every bar has finished rising, so the slowest (the
+ * winner's) one, in ms from the start of the rise.
+ */
+export function namesRevealMs(bars: readonly PlayerBar[]): number {
+  return bars.reduce((latest, bar) => Math.max(latest, bar.totalMs), 0)
+}
+
+/** How much a bar is scaled, sideways and upwards, to grow by `growPx` for its hop. Short bars grow at most by half their height. */
+export function pulseScale(width: number, height: number, growPx: number): { x: number; y: number } {
+  return {
+    x: width > 0 ? 1 + growPx / width : 1,
+    y: height > 0 ? 1 + Math.min(growPx / height, 0.5) : 1,
+  }
+}
 
 /**
  * Players seated for the podium: the winner in the middle, second on their left,
