@@ -8,6 +8,7 @@ import {
   isNativelyActivatable,
   isTextEntryElement,
   moveFocus,
+  registerFocusGroup,
   type Bounds,
 } from '../spatialNavigation'
 
@@ -243,5 +244,111 @@ describe('adjustFocused', () => {
 
   it('does nothing with nothing focused', () => {
     expect(adjustFocused('left')).toBe(false)
+  })
+})
+
+describe('focus groups', () => {
+  /** A group of two cards, with a button beneath it that is the nearer thing below the lower card. */
+  function setup() {
+    document.body.innerHTML = `
+      <div id="group">
+        <button id="a">A</button>
+        <button id="b">B</button>
+      </div>
+      <button id="chip">Chip</button>
+    `
+    const rects: Record<string, Bounds> = { a: box(0, 0, 100, 100), b: box(0, 300, 100, 100), chip: box(0, 420, 100, 40) }
+    for (const element of Array.from(document.querySelectorAll('button'))) {
+      element.getBoundingClientRect = () => ({ ...rects[element.id]!, width: 100, height: 40, x: 0, y: 0, toJSON: () => ({}) })
+    }
+    return document.getElementById('group')!
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('is asked first, with the direction and the focused element, and its answer stands', () => {
+    const group = setup()
+    const handler = vi.fn(() => true)
+    registerFocusGroup(group, handler)
+    document.getElementById('a')!.focus()
+
+    expect(moveFocus('down')).toBe(true)
+    expect(handler).toHaveBeenCalledWith('down', document.getElementById('a'))
+    // It moved nothing itself, and the generic search did not run on top of it.
+    expect(document.activeElement?.id).toBe('a')
+  })
+
+  it('hands the press back to the nearest-neighbour search when it declines', () => {
+    const group = setup()
+    registerFocusGroup(group, () => false)
+    document.getElementById('b')!.focus()
+
+    expect(moveFocus('down')).toBe(true)
+    expect(document.activeElement?.id).toBe('chip')
+  })
+
+  it('without a group, the nearer thing below wins (the case the song grid had)', () => {
+    setup()
+    document.getElementById('a')!.focus()
+    // The chip is closer than B? No: B is 200 away and the chip 320, so B. The point is B is chosen by distance only.
+    expect(moveFocus('down')).toBe(true)
+    expect(document.activeElement?.id).toBe('b')
+  })
+
+  it('can send the press somewhere the geometry would not, by moving focus itself', () => {
+    const group = setup()
+    registerFocusGroup(group, (direction, from) => {
+      if (direction !== 'down' || from.id !== 'a') return false
+      document.getElementById('b')!.focus()
+      return true
+    })
+    document.getElementById('a')!.focus()
+    expect(moveFocus('down')).toBe(true)
+    expect(document.activeElement?.id).toBe('b')
+  })
+
+  it('is not asked about presses made from outside it', () => {
+    const group = setup()
+    const handler = vi.fn(() => true)
+    registerFocusGroup(group, handler)
+    document.getElementById('chip')!.focus()
+    moveFocus('up')
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('finds the group from an element nested inside it', () => {
+    document.body.innerHTML = '<div id="group"><div><button id="deep">Deep</button></div></div><button id="out">Out</button>'
+    const rects: Record<string, Bounds> = { deep: box(0, 0), out: box(0, 100) }
+    for (const element of Array.from(document.querySelectorAll('button'))) {
+      element.getBoundingClientRect = () => ({ ...rects[element.id]!, width: 100, height: 40, x: 0, y: 0, toJSON: () => ({}) })
+    }
+    const handler = vi.fn(() => true)
+    registerFocusGroup(document.getElementById('group')!, handler)
+    document.getElementById('deep')!.focus()
+    moveFocus('down')
+    expect(handler).toHaveBeenCalledOnce()
+  })
+
+  it('stops being asked once unregistered, and an old unregister does not remove a newer handler', () => {
+    const group = setup()
+    const first = vi.fn(() => true)
+    const unregisterFirst = registerFocusGroup(group, first)
+    const second = vi.fn(() => true)
+    registerFocusGroup(group, second)
+    unregisterFirst() // the first was already replaced: this must not take the second out
+    document.getElementById('a')!.focus()
+    moveFocus('down')
+    expect(first).not.toHaveBeenCalled()
+    expect(second).toHaveBeenCalledOnce()
+
+    const group2 = setup()
+    const third = vi.fn(() => true)
+    const unregister = registerFocusGroup(group2, third)
+    unregister()
+    document.getElementById('a')!.focus()
+    moveFocus('down')
+    expect(third).not.toHaveBeenCalled()
   })
 })

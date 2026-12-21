@@ -66,6 +66,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Song Select with the keyboard or a pad: moving the focus to another song now selects it, so its preview starts
+  straight away instead of waiting for Enter or a click (a mouse click still selects on its own click, with its
+  sound). And Up/Down in the grid go to the card in the next row: the grid is virtualised and the generic
+  arrow-key search picked the nearest focusable thing, which on the bottom row was often a filter chip under the
+  grid -- the focus jumped to the filters and the next press went back to a song. The grid now answers Up/Down
+  from its rows (skipping group headings, keeping the column across a short last row) and only a press with no
+  further row leaves it. A screen can claim this for a region with `registerFocusGroup` (`input/spatialNavigation.ts`).
 - The medley results screen got a pass: the bars are wider the fewer singers there are (3x the old width for one or
   two singers, 2x for three or four, 1.25x for more; `medleyBarMaxWidthUnits`), they rise slower, at a fixed 500
   medley points per second for everyone (`MEDLEY_BAR_POINTS_PER_SECOND`; a bar with fewer points is simply done

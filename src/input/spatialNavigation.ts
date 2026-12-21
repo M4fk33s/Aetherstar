@@ -175,6 +175,34 @@ function focusElement(element: HTMLElement): void {
 }
 
 /**
+ * A part of the screen that knows better than the geometry where Up/Down/Left/Right
+ * should go from inside it -- a virtualised grid, where most of the cards do not
+ * exist in the DOM and the nearest focusable thing below the last visible row may
+ * be a button outside the grid. It is asked first; returning true means it moved
+ * focus itself, false hands the press back to the ordinary nearest-neighbour
+ * search (the way out of the group at its edges).
+ */
+export type FocusGroupHandler = (direction: Direction, from: HTMLElement) => boolean
+
+const focusGroups = new WeakMap<Element, FocusGroupHandler>()
+
+/** Registers `handler` for presses made while focus is inside `container`. Returns the unregister. */
+export function registerFocusGroup(container: Element, handler: FocusGroupHandler): () => void {
+  focusGroups.set(container, handler)
+  return () => {
+    if (focusGroups.get(container) === handler) focusGroups.delete(container)
+  }
+}
+
+function focusGroupHandlerFor(element: HTMLElement): FocusGroupHandler | null {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const handler = focusGroups.get(node)
+    if (handler) return handler
+  }
+  return null
+}
+
+/**
  * Move focus one step in `direction`. Returns whether anything moved, so the
  * caller knows whether to swallow the key (an unhandled Arrow should still be
  * free to scroll).
@@ -194,6 +222,10 @@ export function moveFocus(direction: Direction, doc: Document = document): boole
   }
 
   const current = candidates[currentIndex]!
+  // A group the focused element is in (a virtualised grid) may steer the press itself.
+  const groupHandler = focusGroupHandlerFor(current)
+  if (groupHandler?.(direction, current)) return true
+
   const next = findInDirection(
     current.getBoundingClientRect(),
     candidates

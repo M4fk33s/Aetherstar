@@ -9,6 +9,8 @@ import type { LibrarySearchFilters, LibrarySong } from '../../library/types'
 import { ACCENT_CYAN, ACCENT_GOLD, FOCUS_OUTLINE_GUTTER, SURFACE, TEXT, designUnitPx, mediaUrl, u } from './layout'
 import { useSongGridGeometry } from './useSongGridGeometry'
 import { buildGridRows, type ArtistGroup, type GridRow } from './groupByArtist'
+import { verticalTarget } from './gridNavigation'
+import { registerFocusGroup } from '../../input/spatialNavigation'
 
 /** Height of an artist heading, in design units: the name, a hairline and the air above it that separates two groups. */
 const GROUP_HEADER_UNITS = 64
@@ -23,6 +25,8 @@ interface SongTileProps {
   isFavorite: boolean
   duetLabel: string
   onSelect: (song: LibrarySong) => void
+  /** Focus reached the card (see useSongSelection: by arrow keys or pad, that selects it). */
+  onFocusSong: (song: LibrarySong) => void
   /** Double click: commit this song without a trip to the preview panel. */
   onQuickStart: (song: LibrarySong) => void
   onHover: () => void
@@ -38,6 +42,7 @@ const SongTile = memo(function SongTile({
   isFavorite,
   duetLabel,
   onSelect,
+  onFocusSong,
   onQuickStart,
   onHover,
 }: SongTileProps) {
@@ -49,6 +54,7 @@ const SongTile = memo(function SongTile({
       // automatic selection change (useSongSelection.ts).
       data-song-path={song.path}
       onClick={() => onSelect(song)}
+      onFocus={() => onFocusSong(song)}
       onDoubleClick={() => onQuickStart(song)}
       onMouseEnter={onHover}
       // `aspect-square` here and on the cover: together they make the row measure square.
@@ -123,6 +129,7 @@ interface SongRowProps {
   favorites: ReadonlySet<string>
   duetLabel: string
   onSelect: (song: LibrarySong) => void
+  onFocusSong: (song: LibrarySong) => void
   onQuickStart: (song: LibrarySong) => void
   onHover: () => void
 }
@@ -140,6 +147,7 @@ function SongRow({
   favorites,
   duetLabel,
   onSelect,
+  onFocusSong,
   onQuickStart,
   onHover,
 }: RowComponentProps<SongRowProps>) {
@@ -173,6 +181,7 @@ function SongRow({
             isFavorite={favorites.has(song.path)}
             duetLabel={duetLabel}
             onSelect={onSelect}
+            onFocusSong={onFocusSong}
             onQuickStart={onQuickStart}
             onHover={onHover}
           />
@@ -227,9 +236,17 @@ interface SongGridProps {
   resetKey: unknown
   filters: LibrarySearchFilters
   onSelect: (song: LibrarySong) => void
+  /** Focus reached a card; optional, for hosts that do not select on focus. */
+  onFocusSong?: (song: LibrarySong) => void
   onQuickStart: (song: LibrarySong) => void
   onHover: () => void
 }
+
+/** How long a card being scrolled into place stays the starting point of the next Up/Down press. */
+const PENDING_FOCUS_MS = 400
+/** Frames to wait for a card's row to render after scrolling to it. */
+const FOCUS_RETRY_FRAMES = 12
+const noFocusHandler = () => {}
 
 export function SongGrid({
   songs,
@@ -240,6 +257,7 @@ export function SongGrid({
   resetKey,
   filters,
   onSelect,
+  onFocusSong = noFocusHandler,
   onQuickStart,
   onHover,
 }: SongGridProps) {
@@ -262,10 +280,11 @@ export function SongGrid({
       favorites,
       duetLabel,
       onSelect,
+      onFocusSong,
       onQuickStart,
       onHover,
     }),
-    [rows, geometry, selectedPath, favorites, duetLabel, onSelect, onQuickStart, onHover],
+    [rows, geometry, selectedPath, favorites, duetLabel, onSelect, onFocusSong, onQuickStart, onHover],
   )
   const rowCount = rows.length
 
@@ -284,6 +303,69 @@ export function SongGrid({
   useEffect(() => {
     if (rowCountRef.current > 0) listRef.current?.scrollToRow({ index: 0, align: 'start' })
   }, [resetKey, filters])
+
+  // Up and Down within the grid go to the card above or below, whatever else is nearer on screen.
+  //
+  // The generic arrow-key navigation picks the nearest focusable thing in that direction. On the
+  // bottom visible row that is often not the card in the next row but a filter chip under the grid,
+  // so the focus escaped to the filters and the player had to press again to carry on (and the
+  // reverse at the top). The rows are known here, so the press is answered from them: the next row
+  // is scrolled into view and its card focused, and only a press with no further row is handed back
+  // to the screen to leave the grid.
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
+  useEffect(() => {
+    if (!host) return
+    // The card a press is heading for while its row is still being scrolled in, so a held key keeps
+    // going instead of repeating the same step; and the column being steered by across short rows.
+    let pending: { path: string; at: number } | null = null
+    let goal: { path: string; column: number } | null = null
+    let frame = 0
+
+    const focusCard = (path: string): boolean => {
+      for (const tile of host.querySelectorAll<HTMLElement>('[data-song-path]')) {
+        if (tile.dataset.songPath === path) {
+          tile.focus({ preventScroll: true })
+          return true
+        }
+      }
+      return false
+    }
+
+    const unregister = registerFocusGroup(host, (direction, from) => {
+      if (direction !== 'up' && direction !== 'down') return false
+      const live = pending && performance.now() - pending.at < PENDING_FOCUS_MS ? pending.path : null
+      const fromPath = live ?? from.dataset.songPath
+      if (!fromPath) return false
+
+      const column = goal && goal.path === fromPath ? goal.column : undefined
+      const target = verticalTarget(rowsRef.current, fromPath, direction, column)
+      if (!target) return false // no further row: the press leaves the grid
+
+      const path = target.song.path
+      pending = { path, at: performance.now() }
+      goal = { path, column: target.column }
+      listRef.current?.scrollToRow({ index: target.scrollRowIndex, align: 'auto' })
+
+      cancelAnimationFrame(frame)
+      let attempts = 0
+      const settle = () => {
+        if (focusCard(path)) {
+          pending = null
+        } else if (++attempts < FOCUS_RETRY_FRAMES) {
+          frame = requestAnimationFrame(settle)
+        } else {
+          pending = null
+        }
+      }
+      settle()
+      return true
+    })
+    return () => {
+      unregister()
+      cancelAnimationFrame(frame)
+    }
+  }, [host])
 
   // Keep the selected card in view; 'auto' leaves an already-visible card alone.
   const selectedRow = selectedPath === null ? -1 : (rowOfSong.get(selectedPath) ?? -1)

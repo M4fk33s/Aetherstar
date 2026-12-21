@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSongPreviewStore } from '../../audio/songPreviewStore'
 import { useMenuMusicStore } from '../../audio/menuMusic'
 import { useSfx } from '../../audio/useSfx'
+import { isDirectionalInput } from '../../input/navMode'
 import type { LibrarySong } from '../../library/types'
 import { previewTrackFor } from './layout'
 
@@ -174,6 +175,20 @@ export function useSongSelection(
     [playSfx],
   )
 
+  /**
+   * Focus arrived on a card. When it got there by the arrow keys or the pad, that is a selection: the
+   * song's preview starts straight away, as it does on a click, instead of waiting for Enter. A mouse
+   * click focuses the card too but is not "directional" input -- its own click handler selects (and
+   * sounds), so this stays out of its way. A card that is already selected (the focus following an
+   * automatic advance, or a re-focus) changes nothing.
+   */
+  const handleFocusSelect = useCallback((song: LibrarySong) => {
+    if (!isDirectionalInput()) return
+    if (selectedPathRef.current === song.path) return
+    setRevealSelected(true)
+    setSelected(song)
+  }, [])
+
   /** Double click: commit this song exactly as the panel's primary button would. */
   const handleQuickStart = useCallback(
     (song: LibrarySong) => {
@@ -197,5 +212,5 @@ export function useSongSelection(
     onSongPickedRef.current(selected)
   }, [selected, playSfx])
 
-  return { selected, revealSelected, handleSelect, handleQuickStart, handleHover, handleStart }
+  return { selected, revealSelected, handleSelect, handleFocusSelect, handleQuickStart, handleHover, handleStart }
 }

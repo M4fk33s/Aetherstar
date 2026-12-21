@@ -101,7 +101,7 @@ export function SongSelector({ onSongPicked }: SongSelectorProps) {
   }, [results, activeLetter, shuffleSeed, groupedByArtist])
 
   // The grid's own order is what "the next song" means when a preview plays out.
-  const { selected, revealSelected, handleSelect, handleQuickStart, handleHover, handleStart } = useSongSelection(
+  const { selected, revealSelected, handleSelect, handleFocusSelect, handleQuickStart, handleHover, handleStart } = useSongSelection(
     results,
     onSongPicked,
     visibleSongs,
@@ -190,6 +190,7 @@ export function SongSelector({ onSongPicked }: SongSelectorProps) {
           resetKey={`${activeLetter}#${shuffleSeed}#${groupedByArtist}`}
           filters={filters}
           onSelect={handleSelect}
+          onFocusSong={handleFocusSelect}
           onQuickStart={handleQuickStart}
           onHover={handleHover}
         />

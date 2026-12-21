@@ -1,0 +1,837 @@
+diff -ruN a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md	2026-12-20 08:53:33.478449363 +0000
++++ b/CHANGELOG.md	2026-12-21 20:00:06.119040061 +0000
+@@ -66,6 +66,13 @@
+ 
+ ### Changed
+ 
++- Song Select with the keyboard or a pad: moving the focus to another song now selects it, so its preview starts
++  straight away instead of waiting for Enter or a click (a mouse click still selects on its own click, with its
++  sound). And Up/Down in the grid go to the card in the next row: the grid is virtualised and the generic
++  arrow-key search picked the nearest focusable thing, which on the bottom row was often a filter chip under the
++  grid -- the focus jumped to the filters and the next press went back to a song. The grid now answers Up/Down
++  from its rows (skipping group headings, keeping the column across a short last row) and only a press with no
++  further row leaves it. A screen can claim this for a region with `registerFocusGroup` (`input/spatialNavigation.ts`).
+ - The medley results screen got a pass: the bars are wider the fewer singers there are (3x the old width for one or
+   two singers, 2x for three or four, 1.25x for more; `medleyBarMaxWidthUnits`), they rise slower, at a fixed 500
+   medley points per second for everyone (`MEDLEY_BAR_POINTS_PER_SECOND`; a bar with fewer points is simply done
+diff -ruN a/src/input/__tests__/spatialNavigation.test.ts b/src/input/__tests__/spatialNavigation.test.ts
+--- a/src/input/__tests__/spatialNavigation.test.ts	2026-12-20 08:53:33.488966453 +0000
++++ b/src/input/__tests__/spatialNavigation.test.ts	2026-12-21 20:00:06.400850880 +0000
+@@ -8,6 +8,7 @@
+   isNativelyActivatable,
+   isTextEntryElement,
+   moveFocus,
++  registerFocusGroup,
+   type Bounds,
+ } from '../spatialNavigation'
+ 
+@@ -245,3 +246,109 @@
+     expect(adjustFocused('left')).toBe(false)
+   })
+ })
++
++describe('focus groups', () => {
++  /** A group of two cards, with a button beneath it that is the nearer thing below the lower card. */
++  function setup() {
++    document.body.innerHTML = `
++      <div id="group">
++        <button id="a">A</button>
++        <button id="b">B</button>
++      </div>
++      <button id="chip">Chip</button>
++    `
++    const rects: Record<string, Bounds> = { a: box(0, 0, 100, 100), b: box(0, 300, 100, 100), chip: box(0, 420, 100, 40) }
++    for (const element of Array.from(document.querySelectorAll('button'))) {
++      element.getBoundingClientRect = () => ({ ...rects[element.id]!, width: 100, height: 40, x: 0, y: 0, toJSON: () => ({}) })
++    }
++    return document.getElementById('group')!
++  }
++
++  afterEach(() => {
++    document.body.innerHTML = ''
++  })
++
++  it('is asked first, with the direction and the focused element, and its answer stands', () => {
++    const group = setup()
++    const handler = vi.fn(() => true)
++    registerFocusGroup(group, handler)
++    document.getElementById('a')!.focus()
++
++    expect(moveFocus('down')).toBe(true)
++    expect(handler).toHaveBeenCalledWith('down', document.getElementById('a'))
++    // It moved nothing itself, and the generic search did not run on top of it.
++    expect(document.activeElement?.id).toBe('a')
++  })
++
++  it('hands the press back to the nearest-neighbour search when it declines', () => {
++    const group = setup()
++    registerFocusGroup(group, () => false)
++    document.getElementById('b')!.focus()
++
++    expect(moveFocus('down')).toBe(true)
++    expect(document.activeElement?.id).toBe('chip')
++  })
++
++  it('without a group, the nearer thing below wins (the case the song grid had)', () => {
++    setup()
++    document.getElementById('a')!.focus()
++    // The chip is closer than B? No: B is 200 away and the chip 320, so B. The point is B is chosen by distance only.
++    expect(moveFocus('down')).toBe(true)
++    expect(document.activeElement?.id).toBe('b')
++  })
++
++  it('can send the press somewhere the geometry would not, by moving focus itself', () => {
++    const group = setup()
++    registerFocusGroup(group, (direction, from) => {
++      if (direction !== 'down' || from.id !== 'a') return false
++      document.getElementById('b')!.focus()
++      return true
++    })
++    document.getElementById('a')!.focus()
++    expect(moveFocus('down')).toBe(true)
++    expect(document.activeElement?.id).toBe('b')
++  })
++
++  it('is not asked about presses made from outside it', () => {
++    const group = setup()
++    const handler = vi.fn(() => true)
++    registerFocusGroup(group, handler)
++    document.getElementById('chip')!.focus()
++    moveFocus('up')
++    expect(handler).not.toHaveBeenCalled()
++  })
++
++  it('finds the group from an element nested inside it', () => {
++    document.body.innerHTML = '<div id="group"><div><button id="deep">Deep</button></div></div><button id="out">Out</button>'
++    const rects: Record<string, Bounds> = { deep: box(0, 0), out: box(0, 100) }
++    for (const element of Array.from(document.querySelectorAll('button'))) {
++      element.getBoundingClientRect = () => ({ ...rects[element.id]!, width: 100, height: 40, x: 0, y: 0, toJSON: () => ({}) })
++    }
++    const handler = vi.fn(() => true)
++    registerFocusGroup(document.getElementById('group')!, handler)
++    document.getElementById('deep')!.focus()
++    moveFocus('down')
++    expect(handler).toHaveBeenCalledOnce()
++  })
++
++  it('stops being asked once unregistered, and an old unregister does not remove a newer handler', () => {
++    const group = setup()
++    const first = vi.fn(() => true)
++    const unregisterFirst = registerFocusGroup(group, first)
++    const second = vi.fn(() => true)
++    registerFocusGroup(group, second)
++    unregisterFirst() // the first was already replaced: this must not take the second out
++    document.getElementById('a')!.focus()
++    moveFocus('down')
++    expect(first).not.toHaveBeenCalled()
++    expect(second).toHaveBeenCalledOnce()
++
++    const group2 = setup()
++    const third = vi.fn(() => true)
++    const unregister = registerFocusGroup(group2, third)
++    unregister()
++    document.getElementById('a')!.focus()
++    moveFocus('down')
++    expect(third).not.toHaveBeenCalled()
++  })
++})
+diff -ruN a/src/input/spatialNavigation.ts b/src/input/spatialNavigation.ts
+--- a/src/input/spatialNavigation.ts	2026-12-20 08:53:33.489000760 +0000
++++ b/src/input/spatialNavigation.ts	2026-12-21 20:00:06.400890833 +0000
+@@ -175,6 +175,34 @@
+ }
+ 
+ /**
++ * A part of the screen that knows better than the geometry where Up/Down/Left/Right
++ * should go from inside it -- a virtualised grid, where most of the cards do not
++ * exist in the DOM and the nearest focusable thing below the last visible row may
++ * be a button outside the grid. It is asked first; returning true means it moved
++ * focus itself, false hands the press back to the ordinary nearest-neighbour
++ * search (the way out of the group at its edges).
++ */
++export type FocusGroupHandler = (direction: Direction, from: HTMLElement) => boolean
++
++const focusGroups = new WeakMap<Element, FocusGroupHandler>()
++
++/** Registers `handler` for presses made while focus is inside `container`. Returns the unregister. */
++export function registerFocusGroup(container: Element, handler: FocusGroupHandler): () => void {
++  focusGroups.set(container, handler)
++  return () => {
++    if (focusGroups.get(container) === handler) focusGroups.delete(container)
++  }
++}
++
++function focusGroupHandlerFor(element: HTMLElement): FocusGroupHandler | null {
++  for (let node: Element | null = element; node; node = node.parentElement) {
++    const handler = focusGroups.get(node)
++    if (handler) return handler
++  }
++  return null
++}
++
++/**
+  * Move focus one step in `direction`. Returns whether anything moved, so the
+  * caller knows whether to swallow the key (an unhandled Arrow should still be
+  * free to scroll).
+@@ -194,6 +222,10 @@
+   }
+ 
+   const current = candidates[currentIndex]!
++  // A group the focused element is in (a virtualised grid) may steer the press itself.
++  const groupHandler = focusGroupHandlerFor(current)
++  if (groupHandler?.(direction, current)) return true
++
+   const next = findInDirection(
+     current.getBoundingClientRect(),
+     candidates
+diff -ruN a/src/session/SongSelector.tsx b/src/session/SongSelector.tsx
+--- a/src/session/SongSelector.tsx	2026-12-20 08:53:33.491804628 +0000
++++ b/src/session/SongSelector.tsx	2026-12-21 20:00:06.405516908 +0000
+@@ -101,7 +101,7 @@
+   }, [results, activeLetter, shuffleSeed, groupedByArtist])
+ 
+   // The grid's own order is what "the next song" means when a preview plays out.
+-  const { selected, revealSelected, handleSelect, handleQuickStart, handleHover, handleStart } = useSongSelection(
++  const { selected, revealSelected, handleSelect, handleFocusSelect, handleQuickStart, handleHover, handleStart } = useSongSelection(
+     results,
+     onSongPicked,
+     visibleSongs,
+@@ -190,6 +190,7 @@
+           resetKey={`${activeLetter}#${shuffleSeed}#${groupedByArtist}`}
+           filters={filters}
+           onSelect={handleSelect}
++          onFocusSong={handleFocusSelect}
+           onQuickStart={handleQuickStart}
+           onHover={handleHover}
+         />
+diff -ruN a/src/session/__tests__/SongSelectorKeyboard.test.tsx b/src/session/__tests__/SongSelectorKeyboard.test.tsx
+--- a/src/session/__tests__/SongSelectorKeyboard.test.tsx	1970-01-01 00:00:00.000000000 +0000
++++ b/src/session/__tests__/SongSelectorKeyboard.test.tsx	2026-12-21 20:00:06.405977753 +0000
+@@ -0,0 +1,215 @@
++// Moving through Song Select with the arrow keys (or the pad): focus is selection, and Up/Down go to the
++// card in the next row rather than to whatever is nearer on screen. The setup is borrowed from
++// SongSelectorHandover.test.tsx.
++import { act, fireEvent, render, screen, within } from '@testing-library/react'
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { SongSelector } from '../SongSelector'
++import { moveFocus } from '../../input/spatialNavigation'
++import { clearDirectionalInput, markDirectionalInput } from '../../input/navMode'
++import { useLibraryStore } from '../../library/useLibraryStore'
++import { useSongPreviewStore } from '../../audio/songPreviewStore'
++import { resetMenuMusicForTests } from '../../audio/menuMusic'
++import { toLibraryMediaUrl } from '../../library/mediaUrl'
++import type { LibrarySong } from '../../library/types'
++
++vi.mock('../../audio/useWebAudioManager', () => ({
++  useWebAudioManager: { getState: vi.fn() },
++}))
++
++function song(id: string, extra: Partial<LibrarySong> = {}): LibrarySong {
++  return {
++    path: `/library/${id}`,
++    artist: `Artist ${id}`,
++    title: `Song ${id}`,
++    durationMs: 120000,
++    thumbnailPath: null,
++    mp3Path: `/library/${id}/song.mp3`,
++    videoPath: null,
++    bpm: 100,
++    gap: 0,
++    hasVideo: false,
++    hasCover: false,
++    isDuet: false,
++    isPlayable: true,
++    addedAt: 1,
++    ...extra,
++  }
++}
++
++const APPLE = song('apple')
++const BANANA = song('banana', { mp3Path: null, isPlayable: false })
++const CHERRY = song('cherry')
++const DAMSON = song('damson')
++
++const urlOf = (s: LibrarySong) => toLibraryMediaUrl(s.mp3Path!)
++
++function seed(songs: LibrarySong[]) {
++  useLibraryStore.setState({
++    roots: [{ path: '/library', addedAt: 1 }],
++    results: songs,
++    scanProgress: {},
++    scanErrors: [],
++    filters: {},
++    lastScanAt: {},
++    isReindexing: false,
++    searchBase: null,
++  })
++  window.api = {
++    openFile: vi.fn(),
++    library: {
++      addRoot: vi.fn(),
++      removeRoot: vi.fn(),
++      listRoots: vi.fn().mockResolvedValue([{ path: '/library', addedAt: 1 }]),
++      rescan: vi.fn(),
++      search: vi.fn().mockResolvedValue(songs),
++      getSong: vi.fn(),
++      listScanErrors: vi.fn().mockResolvedValue([]),
++      onScanProgress: vi.fn().mockReturnValue(() => {}),
++    },
++  } as unknown as Window['api']
++}
++
++async function renderSelector() {
++  render(<SongSelector onSongPicked={vi.fn()} />)
++  return screen.findByTestId('song-preview-panel')
++}
++
++function cardOf(s: LibrarySong): HTMLElement {
++  return within(screen.getByTestId('song-selector-grid')).getByRole('button', { name: new RegExp(s.title) })
++}
++
++
++beforeEach(() => {
++  resetMenuMusicForTests()
++  useSongPreviewStore.setState({ track: null, previewStartSec: null, loop: true, endedTrack: null })
++  clearDirectionalInput()
++})
++
++afterEach(() => {
++  clearDirectionalInput()
++  vi.restoreAllMocks()
++})
++
++const FIRST_ROW_OF_SONGS = [APPLE, CHERRY, DAMSON]
++
++describe('focus is selection when it arrives by the arrow keys or the pad', () => {
++  it('starts the preview of the card focus lands on, as a click would', async () => {
++    seed([APPLE, CHERRY, DAMSON])
++    const panel = await renderSelector()
++    expect(useSongPreviewStore.getState().track).toBe(urlOf(APPLE))
++
++    markDirectionalInput()
++    act(() => cardOf(CHERRY).focus())
++
++    expect(cardOf(CHERRY)).toHaveAttribute('aria-current', 'true')
++    expect(cardOf(APPLE)).not.toHaveAttribute('aria-current')
++    expect(within(panel).getByText('Song cherry')).toBeInTheDocument()
++    expect(useSongPreviewStore.getState().track).toBe(urlOf(CHERRY))
++  })
++
++  it('follows the focus card by card', async () => {
++    seed([APPLE, CHERRY, DAMSON])
++    await renderSelector()
++    markDirectionalInput()
++    for (const s of [CHERRY, DAMSON, APPLE, DAMSON]) {
++      act(() => cardOf(s).focus())
++      expect(useSongPreviewStore.getState().track).toBe(urlOf(s))
++      expect(cardOf(s)).toHaveAttribute('aria-current', 'true')
++    }
++  })
++
++  it('does not select on focus from the mouse: the click does that, with its own sound', async () => {
++    seed([APPLE, CHERRY])
++    await renderSelector()
++
++    // A mouse press clears directional input, then focuses the card, then clicks it.
++    clearDirectionalInput()
++    act(() => cardOf(CHERRY).focus())
++    expect(cardOf(APPLE)).toHaveAttribute('aria-current', 'true')
++    expect(useSongPreviewStore.getState().track).toBe(urlOf(APPLE))
++
++    fireEvent.click(cardOf(CHERRY))
++    expect(cardOf(CHERRY)).toHaveAttribute('aria-current', 'true')
++    expect(useSongPreviewStore.getState().track).toBe(urlOf(CHERRY))
++  })
++
++  it('asks for nothing more when focus is back on the card that is already selected', async () => {
++    seed([APPLE, CHERRY])
++    await renderSelector()
++    const request = vi.spyOn(useSongPreviewStore.getState(), 'requestPreview')
++    markDirectionalInput()
++    act(() => cardOf(APPLE).focus())
++    act(() => cardOf(APPLE).blur())
++    act(() => cardOf(APPLE).focus())
++    expect(request).not.toHaveBeenCalled()
++  })
++
++  it('selects a song that cannot be previewed too, as a click on it would (the panel shows it)', async () => {
++    seed([APPLE, BANANA])
++    const panel = await renderSelector()
++    markDirectionalInput()
++    act(() => cardOf(BANANA).focus())
++    expect(cardOf(BANANA)).toHaveAttribute('aria-current', 'true')
++    expect(within(panel).getByText('Song banana')).toBeInTheDocument()
++  })
++})
++
++describe('Up and Down in the grid go to the card in the next row', () => {
++  /** The cards in the order the grid lists them, as the DOM has them. */
++  const cards = () => within(screen.getByTestId('song-selector-grid')).getAllByRole('button')
++
++  it('moves to the card below, and the selection comes with it', async () => {
++    const many = Array.from({ length: 12 }, (_, i) => song(`s${String(i).padStart(2, '0')}`))
++    seed(many)
++    await renderSelector()
++
++    const all = cards()
++    // How many cards there are in a row, from the DOM: the first card's twin in the row below is `columns` on.
++    const columns = all[0].parentElement!.querySelectorAll('[data-song-path]').length
++    expect(columns).toBeGreaterThan(0)
++    expect(all.length).toBeGreaterThan(columns)
++
++    act(() => all[0].focus())
++    markDirectionalInput()
++    // Inside act: the key press focuses the card, and the focus is what selects it.
++    let moved = false
++    act(() => {
++      moved = moveFocus('down')
++    })
++    expect(moved).toBe(true)
++
++    expect(document.activeElement).toBe(cards()[columns])
++    expect(cards()[columns]).toHaveAttribute('aria-current', 'true')
++    expect(useSongPreviewStore.getState().track).toBe(urlOf(many[columns]))
++
++    act(() => {
++      moved = moveFocus('up')
++    })
++    expect(moved).toBe(true)
++    expect(document.activeElement).toBe(cards()[0])
++    expect(cards()[0]).toHaveAttribute('aria-current', 'true')
++  })
++
++  it('does not leave the grid for the filters while there is a card below, however near the filters are', async () => {
++    const many = Array.from({ length: 24 }, (_, i) => song(`t${String(i).padStart(2, '0')}`))
++    seed(many)
++    await renderSelector()
++    const grid = screen.getByTestId('song-selector-grid')
++
++    // Rows are walked until the focus leaves the grid; every step before the last row must stay inside it.
++    const first = within(grid).getAllByRole('button')[0]
++    act(() => first.focus())
++    markDirectionalInput()
++    let stepsInGrid = 0
++    for (let i = 0; i < 8; i++) {
++      let moved = false
++      act(() => {
++        moved = moveFocus('down')
++      })
++      if (!moved || !grid.contains(document.activeElement)) break
++      stepsInGrid++
++    }
++    // 24 songs: more rows than a few presses reach, so it walked several rows and was still in the grid.
++    expect(stepsInGrid).toBeGreaterThanOrEqual(3)
++  }, 20_000)
++})
+diff -ruN a/src/session/songSelect/SongGrid.tsx b/src/session/songSelect/SongGrid.tsx
+--- a/src/session/songSelect/SongGrid.tsx	2026-12-20 08:53:33.492819456 +0000
++++ b/src/session/songSelect/SongGrid.tsx	2026-12-21 20:00:06.406633023 +0000
+@@ -9,6 +9,8 @@
+ import { ACCENT_CYAN, ACCENT_GOLD, FOCUS_OUTLINE_GUTTER, SURFACE, TEXT, designUnitPx, mediaUrl, u } from './layout'
+ import { useSongGridGeometry } from './useSongGridGeometry'
+ import { buildGridRows, type ArtistGroup, type GridRow } from './groupByArtist'
++import { verticalTarget } from './gridNavigation'
++import { registerFocusGroup } from '../../input/spatialNavigation'
+ 
+ /** Height of an artist heading, in design units: the name, a hairline and the air above it that separates two groups. */
+ const GROUP_HEADER_UNITS = 64
+@@ -23,6 +25,8 @@
+   isFavorite: boolean
+   duetLabel: string
+   onSelect: (song: LibrarySong) => void
++  /** Focus reached the card (see useSongSelection: by arrow keys or pad, that selects it). */
++  onFocusSong: (song: LibrarySong) => void
+   /** Double click: commit this song without a trip to the preview panel. */
+   onQuickStart: (song: LibrarySong) => void
+   onHover: () => void
+@@ -38,6 +42,7 @@
+   isFavorite,
+   duetLabel,
+   onSelect,
++  onFocusSong,
+   onQuickStart,
+   onHover,
+ }: SongTileProps) {
+@@ -49,6 +54,7 @@
+       // automatic selection change (useSongSelection.ts).
+       data-song-path={song.path}
+       onClick={() => onSelect(song)}
++      onFocus={() => onFocusSong(song)}
+       onDoubleClick={() => onQuickStart(song)}
+       onMouseEnter={onHover}
+       // `aspect-square` here and on the cover: together they make the row measure square.
+@@ -123,6 +129,7 @@
+   favorites: ReadonlySet<string>
+   duetLabel: string
+   onSelect: (song: LibrarySong) => void
++  onFocusSong: (song: LibrarySong) => void
+   onQuickStart: (song: LibrarySong) => void
+   onHover: () => void
+ }
+@@ -140,6 +147,7 @@
+   favorites,
+   duetLabel,
+   onSelect,
++  onFocusSong,
+   onQuickStart,
+   onHover,
+ }: RowComponentProps<SongRowProps>) {
+@@ -173,6 +181,7 @@
+             isFavorite={favorites.has(song.path)}
+             duetLabel={duetLabel}
+             onSelect={onSelect}
++            onFocusSong={onFocusSong}
+             onQuickStart={onQuickStart}
+             onHover={onHover}
+           />
+@@ -227,10 +236,18 @@
+   resetKey: unknown
+   filters: LibrarySearchFilters
+   onSelect: (song: LibrarySong) => void
++  /** Focus reached a card; optional, for hosts that do not select on focus. */
++  onFocusSong?: (song: LibrarySong) => void
+   onQuickStart: (song: LibrarySong) => void
+   onHover: () => void
+ }
+ 
++/** How long a card being scrolled into place stays the starting point of the next Up/Down press. */
++const PENDING_FOCUS_MS = 400
++/** Frames to wait for a card's row to render after scrolling to it. */
++const FOCUS_RETRY_FRAMES = 12
++const noFocusHandler = () => {}
++
+ export function SongGrid({
+   songs,
+   groups = null,
+@@ -240,6 +257,7 @@
+   resetKey,
+   filters,
+   onSelect,
++  onFocusSong = noFocusHandler,
+   onQuickStart,
+   onHover,
+ }: SongGridProps) {
+@@ -262,10 +280,11 @@
+       favorites,
+       duetLabel,
+       onSelect,
++      onFocusSong,
+       onQuickStart,
+       onHover,
+     }),
+-    [rows, geometry, selectedPath, favorites, duetLabel, onSelect, onQuickStart, onHover],
++    [rows, geometry, selectedPath, favorites, duetLabel, onSelect, onFocusSong, onQuickStart, onHover],
+   )
+   const rowCount = rows.length
+ 
+@@ -285,6 +304,69 @@
+     if (rowCountRef.current > 0) listRef.current?.scrollToRow({ index: 0, align: 'start' })
+   }, [resetKey, filters])
+ 
++  // Up and Down within the grid go to the card above or below, whatever else is nearer on screen.
++  //
++  // The generic arrow-key navigation picks the nearest focusable thing in that direction. On the
++  // bottom visible row that is often not the card in the next row but a filter chip under the grid,
++  // so the focus escaped to the filters and the player had to press again to carry on (and the
++  // reverse at the top). The rows are known here, so the press is answered from them: the next row
++  // is scrolled into view and its card focused, and only a press with no further row is handed back
++  // to the screen to leave the grid.
++  const rowsRef = useRef(rows)
++  rowsRef.current = rows
++  useEffect(() => {
++    if (!host) return
++    // The card a press is heading for while its row is still being scrolled in, so a held key keeps
++    // going instead of repeating the same step; and the column being steered by across short rows.
++    let pending: { path: string; at: number } | null = null
++    let goal: { path: string; column: number } | null = null
++    let frame = 0
++
++    const focusCard = (path: string): boolean => {
++      for (const tile of host.querySelectorAll<HTMLElement>('[data-song-path]')) {
++        if (tile.dataset.songPath === path) {
++          tile.focus({ preventScroll: true })
++          return true
++        }
++      }
++      return false
++    }
++
++    const unregister = registerFocusGroup(host, (direction, from) => {
++      if (direction !== 'up' && direction !== 'down') return false
++      const live = pending && performance.now() - pending.at < PENDING_FOCUS_MS ? pending.path : null
++      const fromPath = live ?? from.dataset.songPath
++      if (!fromPath) return false
++
++      const column = goal && goal.path === fromPath ? goal.column : undefined
++      const target = verticalTarget(rowsRef.current, fromPath, direction, column)
++      if (!target) return false // no further row: the press leaves the grid
++
++      const path = target.song.path
++      pending = { path, at: performance.now() }
++      goal = { path, column: target.column }
++      listRef.current?.scrollToRow({ index: target.scrollRowIndex, align: 'auto' })
++
++      cancelAnimationFrame(frame)
++      let attempts = 0
++      const settle = () => {
++        if (focusCard(path)) {
++          pending = null
++        } else if (++attempts < FOCUS_RETRY_FRAMES) {
++          frame = requestAnimationFrame(settle)
++        } else {
++          pending = null
++        }
++      }
++      settle()
++      return true
++    })
++    return () => {
++      unregister()
++      cancelAnimationFrame(frame)
++    }
++  }, [host])
++
+   // Keep the selected card in view; 'auto' leaves an already-visible card alone.
+   const selectedRow = selectedPath === null ? -1 : (rowOfSong.get(selectedPath) ?? -1)
+   const revealRef = useRef(revealSelected)
+diff -ruN a/src/session/songSelect/__tests__/gridNavigation.test.ts b/src/session/songSelect/__tests__/gridNavigation.test.ts
+--- a/src/session/songSelect/__tests__/gridNavigation.test.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/session/songSelect/__tests__/gridNavigation.test.ts	2026-12-21 20:00:06.406716843 +0000
+@@ -0,0 +1,129 @@
++import { describe, expect, it } from 'vitest'
++import type { LibrarySong } from '../../../library/types'
++import { buildGridRows, groupByArtist } from '../groupByArtist'
++import { locateSong, verticalTarget } from '../gridNavigation'
++
++function song(id: number, artist = `Artist ${Math.floor(id / 5)}`): LibrarySong {
++  return {
++    path: `/lib/${id}`,
++    artist,
++    title: `Song ${id}`,
++    durationMs: 1,
++    thumbnailPath: null,
++    mp3Path: 'a.mp3',
++    videoPath: null,
++    bpm: 1,
++    gap: 0,
++    hasVideo: false,
++    hasCover: false,
++    isDuet: false,
++    isPlayable: true,
++    addedAt: 1,
++  } as LibrarySong
++}
++
++const songs = Array.from({ length: 14 }, (_, i) => song(i))
++/** 4 to a row, flat: rows [0-3] [4-7] [8-11] [12-13]. */
++const flat = buildGridRows(songs, 4, null).rows
++/** 4 to a row, grouped: Artist 0 holds songs 0-4, Artist 1 holds 5-9, Artist 2 holds 10-13. */
++const grouped = buildGridRows(songs, 4, groupByArtist(songs)).rows
++const path = (id: number) => `/lib/${id}`
++
++describe('locateSong', () => {
++  it('finds the row and column of a card, and nothing for a card that is not there', () => {
++    expect(locateSong(flat, path(6))).toEqual({ rowIndex: 1, column: 2 })
++    expect(locateSong(flat, path(13))).toEqual({ rowIndex: 3, column: 1 })
++    expect(locateSong(flat, '/lib/nope')).toBeNull()
++  })
++
++  it('counts a heading as a row, so the indexes are the list\'s own', () => {
++    expect(grouped[0].kind).toBe('header')
++    expect(locateSong(grouped, path(0))).toEqual({ rowIndex: 1, column: 0 })
++  })
++})
++
++describe('verticalTarget, flat', () => {
++  it('goes to the card straight below and straight above', () => {
++    expect(verticalTarget(flat, path(5), 'down')?.song.path).toBe(path(9))
++    expect(verticalTarget(flat, path(9), 'up')?.song.path).toBe(path(5))
++  })
++
++  it('reports the row to scroll to, and the column it steered by', () => {
++    expect(verticalTarget(flat, path(5), 'down')).toMatchObject({ rowIndex: 2, scrollRowIndex: 2, column: 1 })
++  })
++
++  it('lands on the last card of a row that is shorter than the column asked for', () => {
++    // Song 11 is column 3; the last row only has columns 0 and 1.
++    expect(verticalTarget(flat, path(11), 'down')?.song.path).toBe(path(13))
++    expect(verticalTarget(flat, path(11), 'down')?.column).toBe(3)
++  })
++
++  it('keeps steering by the original column, so Down and then Up come back to where it started', () => {
++    const down = verticalTarget(flat, path(11), 'down')!
++    expect(down.song.path).toBe(path(13))
++    // From the short row, steering by the remembered column 3 and not by the card's own column 1.
++    const back = verticalTarget(flat, down.song.path, 'up', down.column)!
++    expect(back.song.path).toBe(path(11))
++    // Without the remembered column it would have gone to column 1.
++    expect(verticalTarget(flat, down.song.path, 'up')?.song.path).toBe(path(9))
++  })
++
++  it('has no card beyond the last row or above the first: the press belongs to the screen then', () => {
++    expect(verticalTarget(flat, path(13), 'down')).toBeNull()
++    expect(verticalTarget(flat, path(12), 'down')).toBeNull()
++    expect(verticalTarget(flat, path(2), 'up')).toBeNull()
++  })
++
++  it('knows nothing of a card that is not in the grid, or of an empty grid', () => {
++    expect(verticalTarget(flat, '/lib/nope', 'down')).toBeNull()
++    expect(verticalTarget([], path(0), 'down')).toBeNull()
++  })
++})
++
++describe('verticalTarget, grouped by artist', () => {
++  it('steps over the heading between two groups, in the same column', () => {
++    // Artist 0 is [0-3] [4]; then a heading; Artist 1 is [5-8] [9].
++    expect(verticalTarget(grouped, path(4), 'down')?.song.path).toBe(path(5))
++    expect(verticalTarget(grouped, path(5), 'up')?.song.path).toBe(path(4))
++  })
++
++  it('scrolls to the heading when going up into the first row of a group, and not otherwise', () => {
++    const up = verticalTarget(grouped, path(9), 'up')!
++    expect(up.song.path).toBe(path(5))
++    const rowOfFirstCards = locateSong(grouped, path(5))!.rowIndex
++    expect(up.rowIndex).toBe(rowOfFirstCards)
++    expect(up.scrollRowIndex).toBe(rowOfFirstCards - 1)
++    expect(grouped[up.scrollRowIndex].kind).toBe('header')
++
++    const down = verticalTarget(grouped, path(4), 'down')!
++    expect(down.scrollRowIndex).toBe(down.rowIndex)
++    // Within a group there is no heading to bring along.
++    const within = verticalTarget(grouped, path(1), 'down')!
++    expect(within.scrollRowIndex).toBe(within.rowIndex)
++  })
++
++  it('has nothing above the first group\'s first row, whatever heading is there', () => {
++    expect(verticalTarget(grouped, path(0), 'up')).toBeNull()
++    expect(verticalTarget(grouped, path(3), 'up')).toBeNull()
++  })
++
++  it('walks the whole list top to bottom and back without ever missing a row', () => {
++    let current = path(0)
++    const visited = [current]
++    for (let i = 0; i < 20; i++) {
++      const next = verticalTarget(grouped, current, 'down')
++      if (!next) break
++      current = next.song.path
++      visited.push(current)
++    }
++    // One card per row, 7 song rows in all: [0-3] [4] [5-8] [9] [10-13].. = 5 here.
++    const songRows = grouped.filter((row) => row.kind === 'songs').length
++    expect(visited).toHaveLength(songRows)
++    for (let i = 0; i < 20; i++) {
++      const back = verticalTarget(grouped, current, 'up')
++      if (!back) break
++      current = back.song.path
++    }
++    expect(current).toBe(visited[0])
++  })
++})
+diff -ruN a/src/session/songSelect/gridNavigation.ts b/src/session/songSelect/gridNavigation.ts
+--- a/src/session/songSelect/gridNavigation.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/session/songSelect/gridNavigation.ts	2026-12-21 20:00:06.406781844 +0000
+@@ -0,0 +1,64 @@
++// Which card an Up or Down press lands on in the song grid, worked out from the
++// rows rather than from where the cards happen to be on screen.
++//
++// The grid is virtualised, so on screen only the rows in view (plus two either
++// side) exist. Left to the generic arrow-key navigation, which picks the
++// *nearest* focusable thing below, a press on the bottom row could pick the
++// filter chip underneath the grid instead of the card in the next row -- the
++// chip is the closer of the two. The cards' real order is known here, so this
++// answers it directly.
++import type { LibrarySong } from '../../library/types'
++import type { GridRow } from './groupByArtist'
++
++export type VerticalDirection = 'up' | 'down'
++
++export interface VerticalTarget {
++  song: LibrarySong
++  /** The row the card is in. */
++  rowIndex: number
++  /** The row to bring into view: the card's own, or -- first card of a group, going up -- the heading above it too. */
++  scrollRowIndex: number
++  /** The column the player is steering by; kept across a short row so Up undoes Down. */
++  column: number
++}
++
++/** The row and column of the card `path`, or null when it is not in the grid. */
++export function locateSong(rows: readonly GridRow[], path: string): { rowIndex: number; column: number } | null {
++  for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
++    const row = rows[rowIndex]
++    if (row.kind !== 'songs') continue
++    const column = row.songs.findIndex((song) => song.path === path)
++    if (column >= 0) return { rowIndex, column }
++  }
++  return null
++}
++
++/**
++ * The card one row up or down from `path`, in `column` where the next row has
++ * one and in its last card where it is shorter. Headings are skipped: they are
++ * not something to land on. Null when there is no further row -- the press then
++ * belongs to whatever is beyond the grid (the filters below, the search above).
++ *
++ * `column` is the column being steered by; omitted, it is the card's own.
++ */
++export function verticalTarget(
++  rows: readonly GridRow[],
++  path: string,
++  direction: VerticalDirection,
++  column?: number,
++): VerticalTarget | null {
++  const from = locateSong(rows, path)
++  if (!from) return null
++  const steerColumn = column ?? from.column
++  const step = direction === 'down' ? 1 : -1
++
++  let rowIndex = from.rowIndex + step
++  while (rowIndex >= 0 && rowIndex < rows.length && rows[rowIndex].kind !== 'songs') rowIndex += step
++  const row = rows[rowIndex]
++  if (!row || row.kind !== 'songs' || row.songs.length === 0) return null
++
++  const song = row.songs[Math.min(steerColumn, row.songs.length - 1)]
++  // Going up into the first row of a group: scroll to its heading, so the group is not entered with its name out of sight.
++  const headingAbove = direction === 'up' && rowIndex > 0 && rows[rowIndex - 1].kind === 'header'
++  return { song, rowIndex, scrollRowIndex: headingAbove ? rowIndex - 1 : rowIndex, column: steerColumn }
++}
+diff -ruN a/src/session/songSelect/useSongSelection.ts b/src/session/songSelect/useSongSelection.ts
+--- a/src/session/songSelect/useSongSelection.ts	2026-12-20 08:53:33.492905528 +0000
++++ b/src/session/songSelect/useSongSelection.ts	2026-12-21 20:00:06.406772393 +0000
+@@ -2,6 +2,7 @@
+ import { useSongPreviewStore } from '../../audio/songPreviewStore'
+ import { useMenuMusicStore } from '../../audio/menuMusic'
+ import { useSfx } from '../../audio/useSfx'
++import { isDirectionalInput } from '../../input/navMode'
+ import type { LibrarySong } from '../../library/types'
+ import { previewTrackFor } from './layout'
+ 
+@@ -174,6 +175,20 @@
+     [playSfx],
+   )
+ 
++  /**
++   * Focus arrived on a card. When it got there by the arrow keys or the pad, that is a selection: the
++   * song's preview starts straight away, as it does on a click, instead of waiting for Enter. A mouse
++   * click focuses the card too but is not "directional" input -- its own click handler selects (and
++   * sounds), so this stays out of its way. A card that is already selected (the focus following an
++   * automatic advance, or a re-focus) changes nothing.
++   */
++  const handleFocusSelect = useCallback((song: LibrarySong) => {
++    if (!isDirectionalInput()) return
++    if (selectedPathRef.current === song.path) return
++    setRevealSelected(true)
++    setSelected(song)
++  }, [])
++
+   /** Double click: commit this song exactly as the panel's primary button would. */
+   const handleQuickStart = useCallback(
+     (song: LibrarySong) => {
+@@ -197,5 +212,5 @@
+     onSongPickedRef.current(selected)
+   }, [selected, playSfx])
+ 
+-  return { selected, revealSelected, handleSelect, handleQuickStart, handleHover, handleStart }
++  return { selected, revealSelected, handleSelect, handleFocusSelect, handleQuickStart, handleHover, handleStart }
+ }
