@@ -15,7 +15,10 @@
 // lanes (and with them the microphone claim) come down 300 ms before the next
 // song is mounted, and its lyrics are hidden as the next one starts. Its score is
 // read before the next song's lanes reset the score store.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+//
+// The score on screen (both screens) is the medley score so far, not the song's:
+// each finished song is banked in the score store (see MedleyCarry).
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SongChart } from '../../contracts/types'
 import type { LibrarySong } from '../../library/types'
 import { Sing } from '../../scenes/Sing'
@@ -41,7 +44,9 @@ type SongScores = Record<string, number>
 
 function currentScores(): SongScores {
   const scores: SongScores = {}
-  for (const player of useScoreStore.getState().players) scores[player.playerId] = player.score
+  // `player.score` is the running medley score; this song's own points are the exact sum.
+  const { players, exactScoreByPlayerId } = useScoreStore.getState()
+  for (const player of players) scores[player.playerId] = Math.round(exactScoreByPlayerId[player.playerId] ?? 0)
   return scores
 }
 
@@ -185,17 +190,39 @@ export function MedleyPlay() {
 
   const lastIndex = (plan?.songs.length ?? 1) - 1
 
+  const songCount = plan?.songs.length ?? 0
+
+  // Hand the score store everything sung so far. A song that never played is
+  // left out of the mean, as buildMedleyResult leaves it out.
+  const bankScores = useCallback(() => {
+    const played = songScoresRef.current.filter((scores): scores is SongScores => !!scores)
+    const skipped = songScoresRef.current.filter((scores) => scores === null).length
+    const sumByPlayerId: Record<string, number> = {}
+    for (const scores of played) {
+      for (const [playerId, score] of Object.entries(scores)) {
+        sumByPlayerId[playerId] = (sumByPlayerId[playerId] ?? 0) + Math.min(10_000, score)
+      }
+    }
+    useScoreStore.getState().setMedleyCarry({ sumByPlayerId, songCount: songCount - skipped })
+  }, [songCount])
+
+  useLayoutEffect(() => {
+    bankScores()
+    return () => useScoreStore.getState().setMedleyCarry(null)
+  }, [bankScores])
+
   const handleHandoff = useCallback(
     (songIndex: number, scores: SongScores) => {
       if (handedOffRef.current.has(songIndex)) return
       handedOffRef.current.add(songIndex)
       songScoresRef.current[songIndex] = scores
       if (songIndex < lastIndex) {
+        bankScores()
         setOutgoing({ index: songIndex, restart: restartToken })
         setIndex(songIndex + 1)
       }
     },
-    [lastIndex, restartToken],
+    [lastIndex, restartToken, bankScores],
   )
 
   const handleDone = useCallback(
@@ -208,10 +235,12 @@ export function MedleyPlay() {
       // A song that ended on its own (the last, a short one, one that failed to load): straight on.
       handedOffRef.current.add(songIndex)
       songScoresRef.current[songIndex] = scores
-      if (songIndex < lastIndex) setIndex(songIndex + 1)
-      else finishMedley(songScoresRef.current)
+      if (songIndex < lastIndex) {
+        bankScores()
+        setIndex(songIndex + 1)
+      } else finishMedley(songScoresRef.current)
     },
-    [lastIndex, finishMedley],
+    [lastIndex, finishMedley, bankScores],
   )
 
   if (!plan || plan.songs.length === 0) return null

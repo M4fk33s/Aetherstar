@@ -3,6 +3,23 @@ import type { PlayerScore, ScoreState } from '../../contracts/types'
 import { EMPTY_LINE_TALLY, type JudgedHit, type LineRatingEvent, type LineTally, type NoteWithId } from '../types'
 import { perfMark } from '../../perf/perfMarks'
 
+/**
+ * A medley's standing between its songs. While one is set, `PlayerScore.score`
+ * is the medley score so far: the songs already sung plus the one being sung,
+ * over the number of songs -- so after the last song it is the final score.
+ */
+export interface MedleyCarry {
+  /** Each singer's points on the songs already sung (each song out of 10,000). */
+  sumByPlayerId: Record<string, number>
+  /** How many songs the medley score is the mean of. */
+  songCount: number
+}
+
+function medleyShown(carry: MedleyCarry, playerId: string, exact: number): number {
+  const song = Math.min(10_000, Math.max(0, Math.round(exact)))
+  return Math.round(((carry.sumByPlayerId[playerId] ?? 0) + song) / Math.max(1, carry.songCount))
+}
+
 // The live score store, in the shape of src/contracts/mocks/stores.ts's mock.
 interface ScoreStoreState extends ScoreState {
   /**
@@ -11,6 +28,10 @@ interface ScoreStoreState extends ScoreState {
    * 10,000 instead of drifting a few points from per-note rounding.
    */
   exactScoreByPlayerId: Record<string, number>
+  /** Set for the length of a medley, null in every other mode. Survives `reset`. */
+  medleyCarry: MedleyCarry | null
+  /** Bank the songs sung so far (and start the next one's count at 0), or end with null. */
+  setMedleyCarry: (carry: MedleyCarry | null) => void
   /** The newest line verdict of each singer -- what the HUD pops. */
   lineRatingByPlayerId: Record<string, LineRatingEvent>
   /** The newest line verdict of anyone, for consumers that want one stream. */
@@ -52,6 +73,21 @@ export const useScoreStore = create<ScoreStoreState>((set, get) => ({
   lineRatingByPlayerId: {},
   latestLineRating: null,
   lineTallyByPlayerId: {},
+  medleyCarry: null,
+
+  setMedleyCarry: (carry) => {
+    if (!carry) {
+      set({ medleyCarry: null })
+      return
+    }
+    const players = rerank(get().players.map((player) => ({ ...player, score: medleyShown(carry, player.playerId, 0) })))
+    set({
+      medleyCarry: carry,
+      exactScoreByPlayerId: {},
+      players,
+      rank: [...players].sort((a, b) => a.rank - b.rank).map((p) => p.playerId),
+    })
+  },
 
   applyHit: (event, note) => get().applyHits([{ event, note }]),
 
@@ -76,9 +112,11 @@ export const useScoreStore = create<ScoreStoreState>((set, get) => ({
         if (delta === undefined) return player
         // Seeded from the published score the first time, so a store reset to
         // a non-zero seed (a resumed session, a test) keeps counting from it.
-        const exact = (exactScoreByPlayerId[player.playerId] ?? player.score) + delta
+        const carry = state.medleyCarry
+        const exact = (exactScoreByPlayerId[player.playerId] ?? (carry ? 0 : player.score)) + delta
         exactScoreByPlayerId[player.playerId] = exact
-        return { ...player, score: Math.round(exact), combo: 0 }
+        const score = carry ? medleyShown(carry, player.playerId, exact) : Math.round(exact)
+        return { ...player, score, combo: 0 }
       })
     }
 
@@ -112,13 +150,21 @@ export const useScoreStore = create<ScoreStoreState>((set, get) => ({
     })
   },
 
-  reset: (seed) =>
+  reset: (seed) => {
+    const carry = get().medleyCarry
+    // A medley's next song (or a restarted one) starts from what was already banked.
+    const players = carry
+      ? rerank(seed.players.map((player) => ({ ...player, score: medleyShown(carry, player.playerId, 0) })))
+      : seed.players
     set({
       ...seed,
+      players,
+      rank: carry ? [...players].sort((a, b) => a.rank - b.rank).map((p) => p.playerId) : seed.rank,
       combo: 0,
       exactScoreByPlayerId: {},
       lineRatingByPlayerId: {},
       latestLineRating: null,
       lineTallyByPlayerId: {},
-    }),
+    })
+  },
 }))

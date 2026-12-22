@@ -78,7 +78,10 @@ function frame() {
 }
 
 function scores(playerScore: number) {
-  useScoreStore.setState({ players: [{ playerId: 'p1', score: playerScore }] } as never)
+  useScoreStore.setState({
+    players: [{ playerId: 'p1', score: playerScore }],
+    exactScoreByPlayerId: { p1: playerScore },
+  } as never)
 }
 
 describe('MedleyPlay: the change from one song to the next', () => {
@@ -172,6 +175,30 @@ describe('MedleyPlay: the change from one song to the next', () => {
 
     expect(finishMedley).toHaveBeenCalledTimes(1)
     expect(finishMedley.mock.calls[0][0]).toEqual([{ p1: 7000 }, { p1: 5000 }, { p1: 9000 }])
+  })
+
+  it('keeps counting across songs, ending on the final medley score', () => {
+    render(<MedleyPlay />)
+    const player = { playerId: 'p1', name: 'P', score: 0, combo: 0, rank: 1 }
+    const seed = () => act(() => useScoreStore.getState().reset({ players: [player], combo: 0, rank: ['p1'] }))
+    const sing = (points: number) =>
+      act(() => useScoreStore.getState().applyHits([{ event: { playerId: 'p1', points } as never }]))
+    const shown = () => useScoreStore.getState().players[0].score
+
+    seed()
+    sing(9000)
+    expect(shown()).toBe(3000)
+    endOf(ONE)
+    seed()
+    expect(shown()).toBe(3000)
+    sing(6000)
+    expect(shown()).toBe(5000)
+    endOf(TWO)
+    seed()
+    sing(3000)
+    expect(shown()).toBe(6000)
+    endOf(THREE)
+    expect(finishMedley.mock.calls[0][0]).toEqual([{ p1: 9000 }, { p1: 6000 }, { p1: 3000 }])
   })
 
   it('takes the first song away when its tail has finished, and leaves the second playing', () => {
