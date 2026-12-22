@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
-import { GROUP_ITEM_VARIANTS, GROUP_SURFACE_CLASS, GROUP_TITLE_CLASS, PANEL_TITLE_CLASS } from './settingsStyles'
+import { GROUP_ITEM_VARIANTS, GROUP_SURFACE_CLASS, GROUP_TITLE_CLASS, PANEL_HEADER_CLASS, PANEL_TITLE_CLASS } from './settingsStyles'
 
 interface SettingsGroupProps {
   /** DOM id -- the tab panel this is, named by the matching `<SettingsNav>` tab. */
@@ -46,9 +46,9 @@ interface SettingsPanelProps {
 /** One panel inside a group: a block of rows, optionally titled, with no background of its own. */
 export function SettingsPanel({ title, testId, trailing, children }: SettingsPanelProps) {
   return (
-    <section data-testid={testId} className={title ? 'py-1' : undefined}>
+    <section data-testid={testId} className={title ? 'pb-1' : undefined}>
       {title ? (
-        <div className="flex items-center justify-between gap-4 px-6 pt-3 pb-1">
+        <div className={PANEL_HEADER_CLASS}>
           <h3 className={PANEL_TITLE_CLASS}>{title}</h3>
           {trailing ? <div className="flex shrink-0 items-center gap-2">{trailing}</div> : null}
         </div>

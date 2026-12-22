@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSPr
 import { animate, motion, useMotionValue, useReducedMotion } from 'framer-motion'
 import { micRimColor } from '../../design/tokens'
 import { usePlayersStore } from '../../players/store'
+import { useAppPreferencesStore } from '../../settings/appPreferencesStore'
 import { useScoreStore } from '../state/useScoreStore'
 import { GameplayHud } from './GameplayHud'
 import { rankByScore } from './rankOrder'
@@ -39,8 +40,8 @@ const FALLBACK_COMPACT_CARD_HEIGHT_PX = 60
 const FALLBACK_STRIP_WIDTH_PX = 1280
 /** How long a card takes to slide to its new place. */
 const RANK_MOVE_S = 0.5
-/** How much the singer who just overtook someone grows while passing. */
-const RISER_PEAK_SCALE = 1.1
+/** The most an overtaking card can grow (slider at 100 %); the default 50 % is half of it. */
+const RISER_MAX_GROWTH = 0.2
 /** Eased out hard: the card is quick off the mark and settles gently, with no overshoot into its neighbour. */
 const RANK_MOVE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1]
 
@@ -72,6 +73,9 @@ export const ScoreColumn = memo(function ScoreColumn({ entries, orientation = 'c
   const lineRatings = useScoreStore((state) => state.lineRatingByPlayerId)
   const profiles = usePlayersStore((state) => state.players)
   const reduceMotion = useReducedMotion() ?? false
+
+  const growth = useAppPreferencesStore((state) => state.rankCardGrowth)
+  const peakScale = 1 + growth * RISER_MAX_GROWTH
 
   const containerRef = useRef<HTMLDivElement>(null)
   const [cardHeight, setCardHeight] = useState(row ? FALLBACK_COMPACT_CARD_HEIGHT_PX : FALLBACK_CARD_HEIGHT_PX)
@@ -131,6 +135,7 @@ export const ScoreColumn = memo(function ScoreColumn({ entries, orientation = 'c
           axis={row ? 'x' : 'y'}
           width={strip?.cardWidth}
           reduceMotion={reduceMotion}
+          peakScale={peakScale}
         >
           <GameplayHud
             playerScore={playerScore}
@@ -159,6 +164,8 @@ interface RankedSlotProps {
   /** A row's cards share its width and so have one; a column's fill theirs. */
   width?: number
   reduceMotion: boolean
+  /** The size an overtaking card reaches half-way; 1 means it does not grow. */
+  peakScale: number
   children: ReactNode
 }
 
@@ -169,7 +176,7 @@ interface RankedSlotProps {
  * effect: a rank change animates them without re-rendering anything, and the
  * rest of the song costs this component nothing.
  */
-function RankedSlot({ rank, step, offset, axis, width, reduceMotion, children }: RankedSlotProps) {
+function RankedSlot({ rank, step, offset, axis, width, reduceMotion, peakScale, children }: RankedSlotProps) {
   const position = useMotionValue(offset + rank * step)
   const scale = useMotionValue(1)
   const lift = useMotionValue(0)
@@ -178,6 +185,9 @@ function RankedSlot({ rank, step, offset, axis, width, reduceMotion, children }:
   const overtaken = useRef(false)
   const reduceMotionRef = useRef(reduceMotion)
   reduceMotionRef.current = reduceMotion
+  // A ref, so changing the setting never restarts a move that is under way.
+  const peakScaleRef = useRef(peakScale)
+  peakScaleRef.current = peakScale
 
   // Warm-up (see rankWarmUp.ts). Runs under reduced motion too: a card there
   // snaps rather than glides, but is repainted at its new place all the same.
@@ -188,7 +198,7 @@ function RankedSlot({ rank, step, offset, axis, width, reduceMotion, children }:
         scale,
         home: () => previous.current.offset + previous.current.rank * previous.current.step,
         isOvertaken: () => overtaken.current,
-        grows: () => !reduceMotionRef.current,
+        grows: () => !reduceMotionRef.current && peakScaleRef.current > 1,
       }),
     [position, scale],
   )
@@ -216,7 +226,7 @@ function RankedSlot({ rank, step, offset, axis, width, reduceMotion, children }:
     lift.set(rose ? 2 : 0)
     const move = animate(position, target, { duration: RANK_MOVE_S, ease: RANK_MOVE_EASE })
     const grow = rose
-      ? animate(scale, [scale.get(), RISER_PEAK_SCALE, 1], { duration: RANK_MOVE_S, ease: 'easeInOut' })
+      ? animate(scale, [scale.get(), peakScaleRef.current, 1], { duration: RANK_MOVE_S, ease: 'easeInOut' })
       : null
     // Back down once it has landed -- unless a newer change took over first,
     // in which case the lift now belongs to that one.

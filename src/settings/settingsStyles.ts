@@ -22,7 +22,10 @@ export const ROW_BUTTON_CLASS = 'px-4 py-2 text-xs font-medium'
 export const GROUP_TITLE_CLASS = 'px-2 text-[16px] font-semibold text-ink-secondary'
 
 /** Panel (sub-section) heading inside a group card. */
-export const PANEL_TITLE_CLASS = 'text-[15px] font-semibold text-ink-primary'
+export const PANEL_TITLE_CLASS = 'text-[17px] font-bold text-ink-primary'
+
+/** The darker band behind a panel heading, so sections can be told apart from across the room. */
+export const PANEL_HEADER_CLASS = 'flex items-center justify-between gap-4 border-b border-line bg-black/35 px-6 py-3'
 
 /** The group card: the solid menu surface, so it reads from across the room. */
 export const GROUP_SURFACE_CLASS = `${solidSurfaceClass()} overflow-hidden rounded-[26px]`

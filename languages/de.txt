@@ -92,6 +92,7 @@ settings.display.second.toggle = Zweiten Bildschirm einschalten
 settings.display.empty = Keine Bildschirme gefunden.
 settings.display.primary = Hauptbildschirm
 
+settings.fx.title = Effekte
 settings.fx.reduce.label = Weniger Effekte
 settings.fx.reduce.description = Weniger Partikel und schlichtere Grafik, für schwächere Rechner.
 
@@ -100,6 +101,8 @@ settings.ranking.placement.label = Position
 settings.ranking.placement.description = Wo die Rangliste beim Singen erscheint. Unten werden die Bahnen über die ganze Breite gezogen.
 settings.ranking.placement.topRight = Oben rechts
 settings.ranking.placement.bottom = Unten
+settings.ranking.growth.label = Vergrößerung beim Überholen
+settings.ranking.growth.description = Wie stark eine Karte beim Überholen wächst. 50 % ist Standard, 0 % schaltet das Wachsen aus.
 
 # --- Einstellungen > Grafik > Sprache ----------------------------------------
 settings.language.title = Sprache

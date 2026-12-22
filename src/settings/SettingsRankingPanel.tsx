@@ -1,4 +1,5 @@
 import { GlassButton } from '../design/primitives/GlassButton'
+import { GlassSlider } from '../design/primitives/GlassSlider'
 import { SettingsPanel } from './SettingsGroup'
 import { SettingsRow } from './SettingsRow'
 import { RANKING_PLACEMENTS, useAppPreferencesStore } from './appPreferencesStore'
@@ -22,6 +23,9 @@ export function SettingsRankingPanel() {
   const placement = useAppPreferencesStore((state) => state.rankingPlacement)
   const setPlacement = useAppPreferencesStore((state) => state.setRankingPlacement)
   const label = t('settings.ranking.placement.label')
+  const growth = useAppPreferencesStore((state) => state.rankCardGrowth)
+  const setGrowth = useAppPreferencesStore((state) => state.setRankCardGrowth)
+  const growthLabel = t('settings.ranking.growth.label')
 
   return (
     <SettingsPanel title={t('settings.ranking.title')} testId="settings-ranking-panel">
@@ -45,6 +49,19 @@ export function SettingsRankingPanel() {
             )
           })}
         </div>
+      </SettingsRow>
+      <SettingsRow label={growthLabel} description={t('settings.ranking.growth.description')}>
+        <GlassSlider
+          label={growthLabel}
+          data-testid="settings-ranking-growth"
+          className="w-48"
+          value={growth}
+          min={0}
+          max={1}
+          step={0.05}
+          valueText={t('common.percent', { value: Math.round(growth * 100) })}
+          onChange={setGrowth}
+        />
       </SettingsRow>
     </SettingsPanel>
   )

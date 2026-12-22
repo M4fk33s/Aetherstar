@@ -121,6 +121,7 @@ settings.display.second.toggle = Enable second screen
 settings.display.empty = No displays found.
 settings.display.primary = Main display
 
+settings.fx.title = Effects
 settings.fx.reduce.label = Reduce effects
 settings.fx.reduce.description = Fewer particles and simpler visuals, for slower computers.
 
@@ -129,6 +130,8 @@ settings.ranking.placement.label = Position
 settings.ranking.placement.description = Where the ranking shows while singing. At the bottom, the lanes stretch across the full width.
 settings.ranking.placement.topRight = Top right
 settings.ranking.placement.bottom = Bottom
+settings.ranking.growth.label = Card growth when overtaking
+settings.ranking.growth.description = How much a card grows while passing another. 50% is the default, 0% turns growing off.
 
 # --- Settings > Graphics > Language ------------------------------------------
 settings.language.title = Language

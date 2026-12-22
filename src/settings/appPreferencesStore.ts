@@ -49,6 +49,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   language: null,
   menuMusicMode: 'library',
   rankingPlacement: 'topRight',
+  rankCardGrowth: 0.5,
   muteEffectsWhileSinging: false,
   groupSongsByArtist: false,
   micLinkHoldSeconds: MIC_LINK_HOLD_DEFAULT_SECONDS,
@@ -81,6 +82,8 @@ interface AppPreferencesState extends AppPreferences {
   setMenuMusicMode: (mode: MenuMusicMode) => void
   /** Where the live ranking shows while singing. An unknown value is ignored. */
   setRankingPlacement: (placement: RankingPlacement) => void
+  /** How much an overtaking card grows. Clamped to 0..1; a non-number is ignored. */
+  setRankCardGrowth: (growth: number) => void
   /** Silence the hit sounds and other effects that play while singing. Anything but a boolean is ignored. */
   setMuteEffectsWhileSinging: (muted: boolean) => void
   /** The song-selection "Group by artist" box. */
@@ -120,6 +123,7 @@ function readPersisted(): AppPreferences {
       language: sanitizeLanguage(parsed.language),
       menuMusicMode: sanitizeMenuMusicMode(parsed.menuMusicMode),
       rankingPlacement: sanitizeRankingPlacement(parsed.rankingPlacement),
+      rankCardGrowth: clampUnit(parsed.rankCardGrowth, DEFAULT_PREFERENCES.rankCardGrowth),
       muteEffectsWhileSinging:
         typeof parsed.muteEffectsWhileSinging === 'boolean'
           ? parsed.muteEffectsWhileSinging
@@ -152,6 +156,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       language,
       menuMusicMode,
       rankingPlacement,
+      rankCardGrowth,
       muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
@@ -164,6 +169,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       language,
       menuMusicMode,
       rankingPlacement,
+      rankCardGrowth,
       muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
@@ -197,6 +203,12 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
     setRankingPlacement: (placement) => {
       if (!RANKING_PLACEMENTS.includes(placement) || get().rankingPlacement === placement) return
       update({ rankingPlacement: placement })
+    },
+    setRankCardGrowth: (growth) => {
+      if (typeof growth !== 'number' || !Number.isFinite(growth)) return
+      const clamped = Math.min(1, Math.max(0, growth))
+      if (get().rankCardGrowth === clamped) return
+      update({ rankCardGrowth: clamped })
     },
     setMuteEffectsWhileSinging: (muted) => {
       if (typeof muted !== 'boolean' || get().muteEffectsWhileSinging === muted) return

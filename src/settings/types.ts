@@ -62,6 +62,11 @@ export interface AppPreferences {
   /** Settings > Graphics > Live ranking. See RankingPlacement. */
   rankingPlacement: RankingPlacement
   /**
+   * Settings > Graphics > Live ranking: how much a card grows while overtaking,
+   * 0..1. 0 is no growth, 0.5 the default (10 %), 1 twice that (20 %).
+   */
+  rankCardGrowth: number
+  /**
    * Settings > Audio & Mics > Volume, under the Effects slider: keep the sounds
    * that play *during* a song (the hit sounds, the duel lead-change chime)
    * silent. Everything outside singing -- menus, countdown, results -- still

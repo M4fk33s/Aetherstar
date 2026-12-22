@@ -11,7 +11,7 @@ export function SettingsFxPanel() {
   const t = useT()
 
   return (
-    <SettingsPanel testId="settings-fx-panel">
+    <SettingsPanel title={t('settings.fx.title')} testId="settings-fx-panel">
       <SettingsRow label={t('settings.fx.reduce.label')} description={t('settings.fx.reduce.description')}>
         <GlassToggle label={t('settings.fx.reduce.label')} checked={reduceEffects} onChange={setReduceEffects} />
       </SettingsRow>
