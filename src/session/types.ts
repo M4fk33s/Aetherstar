@@ -108,6 +108,8 @@ export interface SongHighscoreQuery {
   difficulty?: Difficulty
   /** Entries per difficulty ladder (default 5). */
   limit?: number
+  /** One entry per singer (their best on any difficulty), all of them; `difficulty` and `limit` are then ignored. */
+  perPlayer?: boolean
 }
 
 export interface SessionStoreState {

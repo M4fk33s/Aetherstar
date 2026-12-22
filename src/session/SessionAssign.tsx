@@ -28,6 +28,8 @@ import { CARD_STYLE, TEXT, difficultyRowHeightFor, displayType, sessionScreenSty
 import { MedleyScoreboardPanel } from './medley/MedleyScoreboardPanel'
 import { MedleySetupPanel } from './medley/MedleySetupPanel'
 import { medleyPanelsWidthPx } from './medley/medleyLayout'
+import { SongInfoPanel } from './SongInfoPanel'
+import { SongRankingPanel } from './SongRankingPanel'
 import { filterMedleyPool, useMedleyStore } from './medley/medleyStore'
 
 /**
@@ -74,6 +76,11 @@ export function SessionAssign() {
   const mode = useSessionStore((state) => state.mode)
   const isVersus = mode === 'battle'
   const isMedley = mode === 'medley'
+  // Solo/Duet and Versus show the picked song left of the players and its ranking right.
+  const selectedSong = useSessionStore((state) => state.selectedSong)
+  const shownSong = mode === 'classic' || isVersus ? selectedSong : null
+  // The same two side columns as a medley has.
+  const hasSidePanels = isMedley || shownSong !== null
   // A medley is drawn from what its filters leave: with nothing left there is nothing to sing.
   const medleySongs = useMedleyStore((state) => state.songs)
   const medleyQuery = useMedleyStore((state) => state.query)
@@ -135,7 +142,7 @@ export function SessionAssign() {
     assignGridFor({
       playerCount: players.length,
       // A medley's filters and ranking take the two sides; the roster gets what is left.
-      viewportWidth: viewport.width - (isMedley ? medleyPanelsWidthPx(viewport.width, viewport.height) : 0),
+      viewportWidth: viewport.width - (hasSidePanels ? medleyPanelsWidthPx(viewport.width, viewport.height) : 0),
       viewportHeight: viewport.height - rows * chipRowHeight,
     })
   const grid = gridFor(difficultyRowHeightFor(gridFor(difficultyRowHeightFor(0)).badgeSize))
@@ -226,11 +233,12 @@ export function SessionAssign() {
       {/* The scrolling band: centred while it fits, scrollable when an eight-
           strong roster meets a small window. A motion.div so the container's
           stagger still reaches the badges through it. */}
-      {/* `contents` outside a medley: the body sits in the screen's column exactly as it always did. */}
-      <div className={isMedley ? 'flex min-h-0 flex-1 gap-6' : 'contents'}>
+      {/* `contents` without side panels: the body sits in the screen's column exactly as it always did. */}
+      <div className={hasSidePanels ? 'flex min-h-0 flex-1 gap-6' : 'contents'}>
       {isMedley && <MedleySetupPanel />}
+      {shownSong && <SongInfoPanel song={shownSong} />}
       <motion.div
-        className={`flex min-h-0 flex-1 flex-col overflow-y-auto${isMedley ? ' min-w-0' : ''}`}
+        className={`flex min-h-0 flex-1 flex-col overflow-y-auto${hasSidePanels ? ' min-w-0' : ''}`}
         data-testid="session-assign-body"
       >
         <div className="m-auto flex flex-col items-center gap-6" style={{ padding: edgeClearance }}>
@@ -337,6 +345,7 @@ export function SessionAssign() {
         </div>
       </motion.div>
       {isMedley && <MedleyScoreboardPanel />}
+      {shownSong && <SongRankingPanel songPath={shownSong.path} />}
       </div>
 
       {players.length > 0 && (

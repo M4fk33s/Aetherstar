@@ -112,8 +112,9 @@ function listLeaderboard(db) {
  * the old points scale and would outrank every current score, so they are
  * left out here (but kept in the table and in the all-time leaderboard).
  */
-function listSongHighscores(db, { songPath, difficulty, limit } = {}) {
+function listSongHighscores(db, { songPath, difficulty, limit, perPlayer } = {}) {
   if (typeof songPath !== 'string' || songPath.length === 0) return []
+  if (perPlayer === true) return listBestPerPlayer(db, songPath)
   const cappedLimit = Math.min(Math.max(1, Math.floor(Number(limit) || DEFAULT_HIGHSCORE_LIMIT)), MAX_HIGHSCORE_LIMIT)
   const statement = db.prepare(
     `SELECT
@@ -133,6 +134,30 @@ function listSongHighscores(db, { songPath, difficulty, limit } = {}) {
   )
   const ladders = difficulty === undefined || difficulty === null ? DIFFICULTIES : [normalizeDifficulty(difficulty)]
   return ladders.flatMap((ladder) => statement.all(songPath, ladder, cappedLimit))
+}
+
+/** Every singer's one best score on a song, whatever the difficulty, best first. */
+function listBestPerPlayer(db, songPath) {
+  const rows = db
+    .prepare(
+      `SELECT
+         session_id AS sessionId,
+         song_path AS songPath,
+         player_id AS playerId,
+         score,
+         epic_count AS epicCount,
+         good_count AS goodCount,
+         awful_count AS awfulCount,
+         played_at AS playedAt,
+         difficulty
+       FROM session_entries
+       WHERE song_path = ? AND difficulty IS NOT NULL AND score > 0
+       ORDER BY score DESC, played_at ASC`,
+    )
+    .all(songPath)
+  const seen = new Set()
+  // Ranked already, so the first row met for a singer is their best.
+  return rows.filter((row) => !seen.has(row.playerId) && seen.add(row.playerId))
 }
 
 module.exports = { openSessionDb, migrate, startSession, recordEntry, listLeaderboard, listSongHighscores, DIFFICULTIES }

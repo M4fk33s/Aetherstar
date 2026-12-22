@@ -89,6 +89,10 @@ settings.display.title = Bildschirme
 settings.display.second.label = Zweiter Bildschirm
 settings.display.second.description = Zeig die Punktetafel fürs Publikum auf einem zweiten Monitor.
 settings.display.second.toggle = Zweiten Bildschirm einschalten
+settings.display.video.label = Video auf dem zweiten Bildschirm
+settings.display.video.description = Aus: Das Video läuft nur auf dem Hauptbildschirm; der zweite zeigt das Cover.
+settings.display.lanes.label = Notenbalken auf dem zweiten Bildschirm
+settings.display.lanes.description = Aus: Noten und Gesang sind nur auf dem Hauptbildschirm zu sehen.
 settings.display.empty = Keine Bildschirme gefunden.
 settings.display.primary = Hauptbildschirm
 
@@ -455,6 +459,8 @@ jukebox.finished.add = Songs hinzufügen
 
 # assign
 # --- Wer singt (Spielerauswahl) ---------------------------------------------------
+assign.songRanking.title = Lied-Rangliste
+assign.songRanking.empty = Dieses Lied hat noch niemand gesungen.
 assign.title = Wer singt?
 assign.mics.none = Noch keine Mikros eingerichtet.
 assign.mics.single = Mikro {number} geht an die erste Person, die du auswählst.

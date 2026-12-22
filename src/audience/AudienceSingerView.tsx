@@ -5,6 +5,7 @@ import { useDesignScale } from '../scenes/designUnits'
 import { AudienceSurface } from './AudienceSurface'
 import { micRimColor } from '../design/tokens'
 import { useT } from '../i18n'
+import { useAppPreferencesStore } from '../settings/appPreferencesStore'
 import { clampCalibrationOffsetMs } from '../calibration/offsets'
 import type { PlayerScore } from '../contracts/types'
 import { AudienceNoteLanes } from './AudienceNoteLanes'
@@ -52,6 +53,8 @@ export function AudienceSingerView({
   micRigConfigured: boolean
 }) {
   const t = useT()
+  const showVideo = useAppPreferencesStore((state) => state.audienceVideo)
+  const showNoteLanes = useAppPreferencesStore((state) => state.audienceNoteLanes)
   const { chart, sourceDir } = useChartLoader(song?.path ?? null)
   const pausedByHost = playback?.pausedByHost === true
   // A restart on the host starts the note trail over here too.
@@ -101,7 +104,7 @@ export function AudienceSingerView({
     <AudienceSurface testId="audience-singer-view">
       {/* The song's video, behind everything, once the chart has resolved the
           directory #VIDEO is relative to. */}
-      {videoMeta && sourceDir && <AudienceStageVideo meta={videoMeta} sourceDir={sourceDir} playback={playback} />}
+      {videoMeta && sourceDir && <AudienceStageVideo meta={videoMeta} sourceDir={sourceDir} playback={playback} videoEnabled={showVideo} />}
 
       <div className="relative flex h-full w-full flex-col gap-[2.5vh] px-[4vw] py-[3.5vh]">
         {/* What is being sung, kept small: the lyrics are the screen. */}
@@ -145,7 +148,7 @@ export function AudienceSingerView({
 
 
         {/* The lanes take the middle band, between the header and the words. */}
-        {chart && lanes.length > 0 ? (
+        {showNoteLanes && chart && lanes.length > 0 ? (
           <AudienceNoteLanes
             key={epoch}
             lanes={lanes}

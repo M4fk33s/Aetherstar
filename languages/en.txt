@@ -118,6 +118,10 @@ settings.display.title = Displays
 settings.display.second.label = Second screen
 settings.display.second.description = Show the audience scoreboard on another monitor.
 settings.display.second.toggle = Enable second screen
+settings.display.video.label = Video on the second screen
+settings.display.video.description = Off: the video plays on the main screen only; the second screen shows the cover.
+settings.display.lanes.label = Note bars on the second screen
+settings.display.lanes.description = Off: the notes and the singing show on the main screen only.
 settings.display.empty = No displays found.
 settings.display.primary = Main display
 
@@ -519,6 +523,8 @@ jukebox.finished.add = Add songs
 
 # assign
 # --- Who's singing (player selection) ----------------------------------------------
+assign.songRanking.title = Song ranking
+assign.songRanking.empty = Nobody has sung this song yet.
 assign.title = Who's singing?
 assign.mics.none = No microphones are set up yet.
 # {number} is a microphone's number, 1 to 8.

@@ -66,6 +66,10 @@ export interface AppPreferences {
    * 0..1. 0 is no growth, 0.5 the default (10 %), 1 twice that (20 %).
    */
   rankCardGrowth: number
+  /** Settings > Display: whether the second screen plays the song's video (the cover shows otherwise). */
+  audienceVideo: boolean
+  /** Settings > Display: whether the second screen shows the note lanes and the singing on them. */
+  audienceNoteLanes: boolean
   /**
    * Settings > Audio & Mics > Volume, under the Effects slider: keep the sounds
    * that play *during* a song (the hit sounds, the duel lead-change chime)

@@ -50,6 +50,8 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   menuMusicMode: 'library',
   rankingPlacement: 'topRight',
   rankCardGrowth: 0.5,
+  audienceVideo: true,
+  audienceNoteLanes: true,
   muteEffectsWhileSinging: false,
   groupSongsByArtist: false,
   micLinkHoldSeconds: MIC_LINK_HOLD_DEFAULT_SECONDS,
@@ -84,6 +86,8 @@ interface AppPreferencesState extends AppPreferences {
   setRankingPlacement: (placement: RankingPlacement) => void
   /** How much an overtaking card grows. Clamped to 0..1; a non-number is ignored. */
   setRankCardGrowth: (growth: number) => void
+  setAudienceVideo: (shown: boolean) => void
+  setAudienceNoteLanes: (shown: boolean) => void
   /** Silence the hit sounds and other effects that play while singing. Anything but a boolean is ignored. */
   setMuteEffectsWhileSinging: (muted: boolean) => void
   /** The song-selection "Group by artist" box. */
@@ -124,6 +128,9 @@ function readPersisted(): AppPreferences {
       menuMusicMode: sanitizeMenuMusicMode(parsed.menuMusicMode),
       rankingPlacement: sanitizeRankingPlacement(parsed.rankingPlacement),
       rankCardGrowth: clampUnit(parsed.rankCardGrowth, DEFAULT_PREFERENCES.rankCardGrowth),
+      // Only an explicit `false` switches these off.
+      audienceVideo: parsed.audienceVideo !== false,
+      audienceNoteLanes: parsed.audienceNoteLanes !== false,
       muteEffectsWhileSinging:
         typeof parsed.muteEffectsWhileSinging === 'boolean'
           ? parsed.muteEffectsWhileSinging
@@ -157,6 +164,8 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       menuMusicMode,
       rankingPlacement,
       rankCardGrowth,
+      audienceVideo,
+      audienceNoteLanes,
       muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
@@ -170,6 +179,8 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       menuMusicMode,
       rankingPlacement,
       rankCardGrowth,
+      audienceVideo,
+      audienceNoteLanes,
       muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
@@ -204,6 +215,8 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       if (!RANKING_PLACEMENTS.includes(placement) || get().rankingPlacement === placement) return
       update({ rankingPlacement: placement })
     },
+    setAudienceVideo: (shown) => update({ audienceVideo: shown }),
+    setAudienceNoteLanes: (shown) => update({ audienceNoteLanes: shown }),
     setRankCardGrowth: (growth) => {
       if (typeof growth !== 'number' || !Number.isFinite(growth)) return
       const clamped = Math.min(1, Math.max(0, growth))
@@ -232,3 +245,20 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
     },
   }
 })
+
+// The second screen is its own window with its own copy of this store: follow
+// what the host's Settings write, so a switch takes effect there at once.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== APP_PREFERENCES_STORAGE_KEY || event.newValue === null) return
+    try {
+      const stored = JSON.parse(event.newValue) as Partial<AppPreferences>
+      useAppPreferencesStore.setState({
+        audienceVideo: stored.audienceVideo !== false,
+        audienceNoteLanes: stored.audienceNoteLanes !== false,
+      })
+    } catch {
+      // Unreadable: keep what this window has.
+    }
+  })
+}

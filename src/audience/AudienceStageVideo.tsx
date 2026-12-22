@@ -90,9 +90,11 @@ interface AudienceStageVideoProps {
   /** The chart's own directory, as `useChartLoader` resolved it -- media tags are relative to it. */
   sourceDir: string
   playback: AudiencePlayback | null
+  /** False leaves the cover art as the backdrop. */
+  videoEnabled?: boolean
 }
 
-export function AudienceStageVideo({ meta, sourceDir, playback }: AudienceStageVideoProps) {
+export function AudienceStageVideo({ meta, sourceDir, playback, videoEnabled = true }: AudienceStageVideoProps) {
   const reduceMotion = useReducedMotion() ?? false
   const videoUrl = meta.videoPath ? resolveMediaPath(sourceDir, meta.videoPath) : null
   const coverUrl = resolveMediaPath(sourceDir, meta.coverPath)
@@ -110,7 +112,7 @@ export function AudienceStageVideo({ meta, sourceDir, playback }: AudienceStageV
     setVideoFailed(false)
     setVideoHasFrame(false)
     seekTrackerRef.current = createVideoSeekTracker()
-  }, [videoUrl])
+  }, [videoUrl, videoEnabled])
 
   const attachVideo = useCallback((element: HTMLVideoElement | null) => {
     videoRef.current = element
@@ -121,7 +123,7 @@ export function AudienceStageVideo({ meta, sourceDir, playback }: AudienceStageV
     element.volume = 0
   }, [])
 
-  const showVideo = videoUrl !== null && !videoFailed && !reduceMotion
+  const showVideo = videoEnabled && videoUrl !== null && !videoFailed && !reduceMotion
 
   useEffect(() => {
     if (!showVideo) return
