@@ -32,6 +32,8 @@
  *    entirely beyond the audio heard so far, is not charged at all.
  */
 
+import { segmentsFromIntervals, type HitSegment } from '../lane/hitSegments'
+
 /** Window the per-sample verdict averages over -- one cycle of real vibrato (4-7 Hz). */
 export const PITCH_WINDOW_MS = 200
 
@@ -71,6 +73,8 @@ export interface CoverageResult {
   onPitchDeviationCents: number
   /** How many samples passed the windowed in-tolerance test. */
   onPitchSamples: number
+  /** Where in the note the singing was in tolerance. Absent when the note's edges could not be placed in time. */
+  hitSegments?: HitSegment[]
 }
 
 /** One octave: deviations are octave-folded onto (-600, 600], a circle this long. */
@@ -173,6 +177,8 @@ export function measureCoverage(
   lengthBeats: number,
   isInTolerance: (windowedDeviationCents: number) => boolean,
   observedUntilMs?: number | null,
+  /** Gaps up to this long are closed in `hitSegments`. Drawing only. */
+  hitGapMs?: number,
 ): CoverageResult {
   const beats = beatCount(lengthBeats)
   if (samples.length === 0) {
@@ -252,6 +258,7 @@ export function measureCoverage(
   }
 
   const coverage = Math.min(1, Math.max(0, coveredMs / (to - from)))
+  const hitSegments = segmentsFromIntervals(intervals, start, end, from, to, hitGapMs)
   if (!(chargedWeight > 0)) {
     return { coverage, credit: coverage, beatsHit: 0, beatsCharged: 0, onPitchDeviationCents, onPitchSamples }
   }
@@ -263,5 +270,6 @@ export function measureCoverage(
     beatsCharged: chargedWeight,
     onPitchDeviationCents,
     onPitchSamples,
+    hitSegments,
   }
 }

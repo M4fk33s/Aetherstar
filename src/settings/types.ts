@@ -70,6 +70,12 @@ export interface AppPreferences {
   audienceVideo: boolean
   /** Settings > Display: whether the second screen shows the note lanes and the singing on them. */
   audienceNoteLanes: boolean
+  /** Settings > Graphics > Note bars: a judged note is filled only where it was hit. */
+  noteHitSegments: boolean
+  /** ...and already while it is being sung. Only counts with `noteHitSegments` on. */
+  noteHitSegmentsLive: boolean
+  /** ...gaps up to this many milliseconds are filled in (10..100). */
+  noteHitGapMs: number
   /**
    * Settings > Audio & Mics > Volume, under the Effects slider: keep the sounds
    * that play *during* a song (the hit sounds, the duel lead-change chime)

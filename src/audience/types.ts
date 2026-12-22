@@ -1,3 +1,4 @@
+import type { HitSegment } from '../game/lane/hitSegments'
 import type { HitTier, ScoreState } from '../contracts/types'
 import type { SessionMode } from '../session/types'
 
@@ -129,6 +130,8 @@ export interface AudienceNoteClear {
   tier: HitTier
   /** 0..1 partial credit, as `judgeNote` measured it. Absent means fully credited. */
   credit?: number
+  /** Where in the note it was hit. Sent only with that note-bar setting on. */
+  hitSegments?: HitSegment[]
 }
 
 /**

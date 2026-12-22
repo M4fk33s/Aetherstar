@@ -56,6 +56,8 @@ export function judgeNote(
   observedUntilMs?: number | null,
   /** Voiced frames at any pitch, for rap notes. */
   voicedSamples?: readonly PitchSample[],
+  /** See `measureCoverage`: how the hit segments are drawn, never what they score. */
+  hitGapMs?: number,
 ): NoteJudgement {
   if (note.kind === 'freestyle') return UNSCORED_JUDGEMENT
 
@@ -102,6 +104,7 @@ export function judgeNote(
     note.length,
     rap ? () => true : (deviation) => isWithinSemitoneTolerance(deviation, toleranceSemitones),
     observedUntilMs,
+    hitGapMs,
   )
 
   const dead = rap || Math.abs(result.onPitchDeviationCents) <= TOLERANCE_BANDS_CENTS.epic
@@ -114,5 +117,6 @@ export function judgeNote(
     credit: result.credit,
     beatsHit: result.beatsHit,
     beatsCharged: result.beatsCharged,
+    ...(result.hitSegments && { hitSegments: result.hitSegments }),
   }
 }

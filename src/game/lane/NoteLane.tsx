@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import { motion, motionValue, useReducedMotion, useTransform, type MotionValue } from 'framer-motion'
 import type { HitTier } from '../../contracts/types'
 import type { JudgedHit, NoteWithId } from '../types'
+import { segmentsClipPath, type HitSegment } from './hitSegments'
+import { useAppPreferencesStore } from '../../settings/appPreferencesStore'
 import { NoteBlock, NOTE_HEIGHT_PX, PX_PER_BEAT } from './NoteBlock'
 import { useLanePageIndex, useLanePaging } from './LanePagingContext'
 import { noteLayoutOnPage } from './linePaging'
@@ -35,8 +37,11 @@ const CULL_STEP_BEATS = 8
 
 /** Written from the frame loop: how much of a note the singer is landing right now. */
 export interface LiveFillHandle {
-  /** 0..1 of `noteId`'s length sung within tolerance so far. Visual only. */
-  set(noteId: string, fraction: number): void
+  /**
+   * 0..1 of `noteId`'s length sung within tolerance so far. Visual only.
+   * With `segments` the fill is drawn only there (and `fraction` is 1).
+   */
+  set(noteId: string, fraction: number, segments?: readonly HitSegment[]): void
 }
 
 interface NoteLaneProps {
@@ -109,6 +114,8 @@ type ClearedState = {
    * just *whether*.
    */
   fill: number
+  /** Note bars show where the note was hit: the fill is clipped to this. */
+  clip?: string
 }
 
 /** Below this a clear is drawn as partial: 1 - 0.005 is "the same pixels as full" at any pill width. */
@@ -274,8 +281,11 @@ export function NoteLane({
     element.dataset.clearedGolden = state.golden ? 'true' : 'false'
     element.style.setProperty('--ae-note-fill', String(state.fill))
     element.dataset.partial = state.fill < 1 - FULL_FILL_EPSILON ? 'true' : 'false'
+    if (state.clip) element.style.setProperty('--ae-note-clip', state.clip)
+    else element.style.removeProperty('--ae-note-clip')
     // The judged fill takes over from the live one.
     element.style.removeProperty('--ae-note-live')
+    element.style.removeProperty('--ae-note-live-clip')
   }, [])
 
   /** Drops judgements belonging to a chart that is no longer on screen. */
@@ -307,6 +317,8 @@ export function NoteLane({
         delete element.dataset.clearedGolden
         delete element.dataset.partial
         element.style.removeProperty('--ae-note-fill')
+        element.style.removeProperty('--ae-note-clip')
+        element.style.removeProperty('--ae-note-live-clip')
       }
     },
     [paintCleared, currentChart, declaredClear],
@@ -317,9 +329,10 @@ export function NoteLane({
   useEffect(() => {
     if (!liveFillHandle) return
     liveFillHandle.current = {
-      set(noteId, fraction) {
+      set(noteId, fraction, segments) {
         const element = elementsRef.current.get(noteId)
         if (!element || element.dataset.cleared) return
+        if (segments) element.style.setProperty('--ae-note-live-clip', segmentsClipPath(segments))
         element.style.setProperty('--ae-note-live', String(Math.min(1, Math.max(0, fraction))))
       },
     }
@@ -364,10 +377,14 @@ export function NoteLane({
 
       // A golden note that was *missed* is still a miss: it keeps the miss's
       // treatment, exactly as LaneHitFx keeps the miss's word and sound.
+      // A missed note keeps the miss's look, with or without segments.
+      const segments =
+        event.tier !== 'awful' && useAppPreferencesStore.getState().noteHitSegments ? event.hitSegments : undefined
       const cleared: ClearedState = {
         tier: event.tier,
         golden: golden && event.tier !== 'awful',
-        fill: fillFor(event.tier, event.credit),
+        fill: segments ? 1 : fillFor(event.tier, event.credit),
+        ...(segments && { clip: segmentsClipPath(segments) }),
       }
       store.map.set(event.noteId, cleared)
       const element = elementsRef.current.get(event.noteId)

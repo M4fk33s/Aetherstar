@@ -25,6 +25,7 @@ import { readSingerPitches } from './pitchMirror'
 import { claimableMicNumbers, micNumberFor } from '../multiplayer/slots'
 import { isConfigured } from '../multiplayer/types'
 import { useHitStore } from '../game/state/useHitStore'
+import { useAppPreferencesStore } from '../settings/appPreferencesStore'
 import type { LibrarySong } from '../library/types'
 import { toLibraryMediaUrl } from '../library/mediaUrl'
 import {
@@ -225,6 +226,7 @@ function recentClears(songPath: string | null): AudienceNoteClear[] {
     playerId: event.playerId,
     tier: event.tier,
     credit: event.credit,
+    ...(useAppPreferencesStore.getState().noteHitSegments && { hitSegments: event.hitSegments }),
   }))
   return clearsCache
 }

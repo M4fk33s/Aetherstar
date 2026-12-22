@@ -626,6 +626,8 @@
    on the compositor -- there can be forty of these on screen per lane. */
 .ae-note[data-cleared]::before {
   opacity: 1;
+  /* Note bars "where you hit it": NoteLane writes the segments; otherwise none. */
+  clip-path: var(--ae-note-clip, none);
   transform: scaleX(var(--ae-note-fill, 1));
   box-shadow: 0 0 14px var(--ae-note-clear);
 }

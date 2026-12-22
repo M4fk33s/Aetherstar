@@ -61,7 +61,7 @@ describe('RasterWarmUp', () => {
 
   it('then shows the pitch rule locked on, and the active lyric syllable', () => {
     render(<RasterWarmUp accentColor={ACCENT} />)
-    advance(RASTER_WARM_UP_START_MS + RASTER_WARM_UP_STEP_MS * 7 + 10)
+    advance(RASTER_WARM_UP_START_MS + RASTER_WARM_UP_STEP_MS * 8 + 10)
     expect(screen.getByTestId('pitch-line')).toHaveAttribute('data-on-pitch', 'false')
     advance(RASTER_WARM_UP_STEP_MS)
     expect(screen.getByTestId('pitch-line')).toHaveAttribute('data-on-pitch', 'true')

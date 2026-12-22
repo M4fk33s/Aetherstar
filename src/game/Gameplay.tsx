@@ -13,6 +13,7 @@ import { octaveAlign } from './matching/octaveAlign'
 import { createClockBuffer } from './matching/reconcileClock'
 import { computePitchRangeScaleFromPitches, type PitchRangeScale } from './lane/pitchRangeScale'
 import { LANE_HEIGHT_PX, PLAYHEAD_OFFSET_PERCENT } from './lane/LanePanel'
+import { useAppPreferencesStore } from '../settings/appPreferencesStore'
 import { noteHeightForLaneHeight } from './lane/laneStack'
 import { lerpTowards, snapToTarget } from './lane/pitchSmoothing'
 import { NoteLane, type LiveFillHandle } from './lane/NoteLane'
@@ -182,7 +183,17 @@ export function Gameplay({
   const pitchLineRef = useRef<PitchLineHandle | null>(null)
   const liveFillRef = useRef<LiveFillHandle | null>(null)
   /** The note under the playhead and how much of it has been sung within tolerance so far (visual only). */
-  const liveNoteRef = useRef<{ noteId: string; covered: number; lastBeat: number; written: number } | null>(null)
+  const liveNoteRef = useRef<{
+    noteId: string
+    covered: number
+    lastBeat: number
+    written: number
+    /** For the live note-bar segments (see lane/hitSegments.ts). */
+    startedAt: number
+    lastOnAt: number
+    segments: [number, number][]
+    drawnTo: number
+  } | null>(null)
   /** The last fresh pitch run through applyCalibration, so the transform runs once per detector sample rather than per frame. */
   const calibratedLatestRef = useRef<{ source: PitchSample | null; transposition: number; hz: number }>({
     source: null,
@@ -602,7 +613,16 @@ export function Gameplay({
     if (!paused && liveNote && liveNote.kind !== 'freestyle' && beat >= liveNote.startBeat && liveNote.length > 0) {
       let tracker = liveNoteRef.current
       if (!tracker || tracker.noteId !== liveNote.noteId) {
-        tracker = { noteId: liveNote.noteId, covered: 0, lastBeat: liveNote.startBeat, written: 0 }
+        tracker = {
+          noteId: liveNote.noteId,
+          covered: 0,
+          lastBeat: liveNote.startBeat,
+          written: 0,
+          startedAt: now,
+          lastOnAt: 0,
+          segments: [],
+          drawnTo: 0,
+        }
         liveNoteRef.current = tracker
       }
       const noteEnd = liveNote.startBeat + liveNote.length
@@ -610,7 +630,27 @@ export function Gameplay({
       tracker.lastBeat = Math.max(tracker.lastBeat, Math.min(beat, noteEnd))
       if (onNoteNow) tracker.covered += advanced
       const fraction = Math.min(1, tracker.covered / liveNote.length)
-      if (fraction - tracker.written >= LIVE_FILL_STEP || (fraction >= 1 && tracker.written < 1)) {
+      const { noteHitSegments, noteHitSegmentsLive, noteHitGapMs } = useAppPreferencesStore.getState()
+      if (noteHitSegments && noteHitSegmentsLive) {
+        // The same growth, but kept where it happened instead of added up from the left.
+        if (onNoteNow && advanced > 0) {
+          const to = (tracker.lastBeat - liveNote.startBeat) / liveNote.length
+          const last = tracker.segments[tracker.segments.length - 1]
+          const from = to - advanced / liveNote.length
+          // Frame after frame is one stretch, however small the gap setting is.
+          if (last && (from - last[1] < 1e-6 || now - tracker.lastOnAt <= noteHitGapMs)) last[1] = to
+          else {
+            // Picked up right at the start (the onset grace): from the note's edge.
+            const atStart = !last && now - tracker.startedAt <= noteHitGapMs
+            tracker.segments.push([atStart ? 0 : from, to])
+          }
+          tracker.lastOnAt = now
+          if (to - tracker.drawnTo >= LIVE_FILL_STEP || to >= 1) {
+            tracker.drawnTo = to
+            liveFillRef.current?.set(liveNote.noteId, 1, tracker.segments)
+          }
+        }
+      } else if (fraction - tracker.written >= LIVE_FILL_STEP || (fraction >= 1 && tracker.written < 1)) {
         tracker.written = fraction
         liveFillRef.current?.set(liveNote.noteId, fraction)
       }
@@ -647,6 +687,7 @@ export function Gameplay({
           toleranceSemitones,
           observedUntil,
           pendingVoicedRef.current,
+          useAppPreferencesStore.getState().noteHitGapMs,
         )
         const points = scoreNote(note, judgment.credit, plan)
         // `credit` rides along on the event because the note lane turns it into
@@ -660,6 +701,7 @@ export function Gameplay({
           t: now,
           credit: judgment.credit,
           points,
+          hitSegments: judgment.hitSegments,
         }
         judgedThisFrame.push({ event: hitEvent, note })
 

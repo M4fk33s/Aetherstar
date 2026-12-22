@@ -174,6 +174,8 @@ export const NoteBlock = memo(function NoteBlock({
           opacity: 0.55,
           transformOrigin: 'left center',
           transform: 'scaleX(var(--ae-note-live, 0))',
+          // Only set with live note-bar segments on (see hitSegments.ts).
+          clipPath: 'var(--ae-note-live-clip, none)',
         }}
       />
     </div>

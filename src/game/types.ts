@@ -1,5 +1,6 @@
 // Game-domain types. Shared contracts live in src/contracts/types.ts and are
 // consumed here, not extended.
+import type { HitSegment } from './lane/hitSegments'
 import type { HitEvent, HitTier, SongNote } from '../contracts/types'
 
 /** A chart's notes flattened in order, each given a stable, deterministic id. */
@@ -32,6 +33,8 @@ export interface NoteJudgement extends PitchMatch {
   beatsHit: number
   /** Beats actually judged -- a beat entirely inside the onset grace or beyond the audio heard so far is not charged. */
   beatsCharged: number
+  /** The parts of the note sung in tolerance, for drawing (see lane/hitSegments.ts). */
+  hitSegments?: HitSegment[]
 }
 
 /**
@@ -45,6 +48,8 @@ export interface NoteJudgement extends PitchMatch {
 export interface JudgedHit extends HitEvent {
   /** 0..1, the fraction of the note's beats sung in tolerance. Absent means "fully credited". */
   credit?: number
+  /** The parts of the note sung in tolerance. Absent means "draw by `credit`". */
+  hitSegments?: HitSegment[]
   /** Exact (unrounded) points this note earned on the 10,000 scale. Absent counts as 0 toward the score. */
   points?: number
 }

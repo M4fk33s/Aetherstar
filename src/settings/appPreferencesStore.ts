@@ -1,3 +1,4 @@
+import { HIT_GAP_DEFAULT_MS, HIT_GAP_MAX_MS, HIT_GAP_MIN_MS } from '../game/lane/hitSegments'
 import { create } from 'zustand'
 import {
   MIC_LINK_CONFIDENCE_DEFAULT,
@@ -52,6 +53,9 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   rankCardGrowth: 0.5,
   audienceVideo: true,
   audienceNoteLanes: true,
+  noteHitSegments: false,
+  noteHitSegmentsLive: false,
+  noteHitGapMs: HIT_GAP_DEFAULT_MS,
   muteEffectsWhileSinging: false,
   groupSongsByArtist: false,
   micLinkHoldSeconds: MIC_LINK_HOLD_DEFAULT_SECONDS,
@@ -88,6 +92,10 @@ interface AppPreferencesState extends AppPreferences {
   setRankCardGrowth: (growth: number) => void
   setAudienceVideo: (shown: boolean) => void
   setAudienceNoteLanes: (shown: boolean) => void
+  setNoteHitSegments: (on: boolean) => void
+  setNoteHitSegmentsLive: (on: boolean) => void
+  /** Clamped to the allowed range; a non-number is ignored. */
+  setNoteHitGapMs: (ms: number) => void
   /** Silence the hit sounds and other effects that play while singing. Anything but a boolean is ignored. */
   setMuteEffectsWhileSinging: (muted: boolean) => void
   /** The song-selection "Group by artist" box. */
@@ -101,6 +109,11 @@ interface AppPreferencesState extends AppPreferences {
 function clampUnit(value: unknown, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   return Math.min(1, Math.max(0, value))
+}
+
+function sanitizeHitGapMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return HIT_GAP_DEFAULT_MS
+  return Math.round(Math.min(HIT_GAP_MAX_MS, Math.max(HIT_GAP_MIN_MS, value)))
 }
 
 /** A stored mixer is trusted per channel, never whole: one bad value must not reset the other four. */
@@ -131,6 +144,9 @@ function readPersisted(): AppPreferences {
       // Only an explicit `false` switches these off.
       audienceVideo: parsed.audienceVideo !== false,
       audienceNoteLanes: parsed.audienceNoteLanes !== false,
+      noteHitSegments: parsed.noteHitSegments === true,
+      noteHitSegmentsLive: parsed.noteHitSegmentsLive === true,
+      noteHitGapMs: sanitizeHitGapMs(parsed.noteHitGapMs),
       muteEffectsWhileSinging:
         typeof parsed.muteEffectsWhileSinging === 'boolean'
           ? parsed.muteEffectsWhileSinging
@@ -166,6 +182,9 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       rankCardGrowth,
       audienceVideo,
       audienceNoteLanes,
+      noteHitSegments,
+      noteHitSegmentsLive,
+      noteHitGapMs,
       muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
@@ -181,6 +200,9 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       rankCardGrowth,
       audienceVideo,
       audienceNoteLanes,
+      noteHitSegments,
+      noteHitSegmentsLive,
+      noteHitGapMs,
       muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
@@ -217,6 +239,13 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
     },
     setAudienceVideo: (shown) => update({ audienceVideo: shown }),
     setAudienceNoteLanes: (shown) => update({ audienceNoteLanes: shown }),
+    setNoteHitSegments: (on) => update({ noteHitSegments: on }),
+    setNoteHitSegmentsLive: (on) => update({ noteHitSegmentsLive: on }),
+    setNoteHitGapMs: (ms) => {
+      if (typeof ms !== 'number' || !Number.isFinite(ms)) return
+      const next = sanitizeHitGapMs(ms)
+      if (get().noteHitGapMs !== next) update({ noteHitGapMs: next })
+    },
     setRankCardGrowth: (growth) => {
       if (typeof growth !== 'number' || !Number.isFinite(growth)) return
       const clamped = Math.min(1, Math.max(0, growth))
@@ -256,6 +285,7 @@ if (typeof window !== 'undefined') {
       useAppPreferencesStore.setState({
         audienceVideo: stored.audienceVideo !== false,
         audienceNoteLanes: stored.audienceNoteLanes !== false,
+        noteHitSegments: stored.noteHitSegments === true,
       })
     } catch {
       // Unreadable: keep what this window has.

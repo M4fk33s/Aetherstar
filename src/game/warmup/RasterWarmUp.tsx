@@ -3,6 +3,7 @@ import { useMotionValue, useReducedMotion } from 'framer-motion'
 import type { HitTier, SongLine } from '../../contracts/types'
 import type { NoteWithId } from '../types'
 import { GOLDEN_COLOR, TIER_COLOR } from '../hud/tierColor'
+import { segmentsClipPath } from '../lane/hitSegments'
 import { NoteBlock } from '../lane/NoteBlock'
 import { PitchLine, type PitchLineHandle } from '../lane/PitchLine'
 import type { PitchRangeScale } from '../lane/pitchRangeScale'
@@ -52,7 +53,7 @@ function warmNote(index: number, kind: NoteWithId['kind']): NoteWithId {
   return { noteId: `warm-${index}`, kind, startBeat: 0, length: 1, pitch: index, syllable: 'la' }
 }
 
-/** Seven pills: every kind of clear the stylesheet distinguishes, plus one left alone for the live fill. */
+/** Eight pills: every kind of clear the stylesheet distinguishes, plus one left alone for the live fill. */
 const WARM_NOTES: NoteWithId[] = [
   warmNote(0, 'normal'),
   warmNote(1, 'normal'),
@@ -61,11 +62,12 @@ const WARM_NOTES: NoteWithId[] = [
   warmNote(4, 'normal'),
   warmNote(5, 'golden'),
   warmNote(6, 'normal'),
+  warmNote(7, 'normal'),
 ]
 
 type WarmStep =
   | { kind: 'live'; note: number }
-  | { kind: 'clear'; note: number; tier: HitTier; fill: number; golden: boolean }
+  | { kind: 'clear'; note: number; tier: HitTier; fill: number; golden: boolean; clip?: string }
   | { kind: 'pitch-mount' }
   | { kind: 'pitch-on' }
   | { kind: 'lyric' }
@@ -79,6 +81,8 @@ const STEPS: readonly WarmStep[] = [
   { kind: 'clear', note: 3, tier: 'epic', fill: 0.6, golden: false },
   { kind: 'clear', note: 4, tier: 'good', fill: 0.6, golden: false },
   { kind: 'clear', note: 5, tier: 'epic', fill: 1, golden: true },
+  // A fill clipped to the hit segments (Settings > Graphics > Note bars).
+  { kind: 'clear', note: 7, tier: 'good', fill: 1, golden: false, clip: segmentsClipPath([[0.1, 0.4], [0.6, 1]]) },
   { kind: 'pitch-mount' },
   { kind: 'pitch-on' },
   { kind: 'lyric' },
@@ -150,6 +154,7 @@ export function RasterWarmUp({ accentColor }: RasterWarmUpProps) {
       element.dataset.clearedGolden = warm.golden ? 'true' : 'false'
       element.style.setProperty('--ae-note-fill', String(warm.fill))
       element.dataset.partial = warm.fill < 1 ? 'true' : 'false'
+      if (warm.clip) element.style.setProperty('--ae-note-clip', warm.clip)
       element.style.removeProperty('--ae-note-live')
     } else if (warm.kind === 'pitch-on') {
       pitchRef.current?.setOnPitch(true)
@@ -183,7 +188,7 @@ export function RasterWarmUp({ accentColor }: RasterWarmUpProps) {
           scale={WARM_SCALE}
           laneHeightPx={WARM_LANE_HEIGHT_PX}
           onElement={registerElement}
-          layout={{ leftPercent: 4 + index * 11, widthPercent: 9 }}
+          layout={{ leftPercent: 3 + index * 10, widthPercent: 8 }}
         />
       ))}
       {step >= PITCH_MOUNT_STEP && <PitchLine y={pitchY} color={accentColor} handle={pitchRef} />}

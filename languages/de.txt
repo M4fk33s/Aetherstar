@@ -93,6 +93,13 @@ settings.display.video.label = Video auf dem zweiten Bildschirm
 settings.display.video.description = Aus: Das Video läuft nur auf dem Hauptbildschirm; der zweite zeigt das Cover.
 settings.display.lanes.label = Notenbalken auf dem zweiten Bildschirm
 settings.display.lanes.description = Aus: Noten und Gesang sind nur auf dem Hauptbildschirm zu sehen.
+settings.noteBars.title = Notenbalken
+settings.noteBars.hits.label = Treffer im Balken anzeigen
+settings.noteBars.hits.description = Eine gesungene Note füllt sich nur dort, wo sie getroffen wurde.
+settings.noteBars.live.label = Auch während des Singens
+settings.noteBars.live.description = Die Lücken sind schon während der Note zu sehen. Bei Rucklern ausschalten.
+settings.noteBars.gap.label = Kleine Lücken füllen
+settings.noteBars.gap.description = Lücken bis zu dieser Länge werden gefüllt. Niedriger zeigt mehr Details.
 settings.display.empty = Keine Bildschirme gefunden.
 settings.display.primary = Hauptbildschirm
 

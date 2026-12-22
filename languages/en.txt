@@ -122,6 +122,13 @@ settings.display.video.label = Video on the second screen
 settings.display.video.description = Off: the video plays on the main screen only; the second screen shows the cover.
 settings.display.lanes.label = Note bars on the second screen
 settings.display.lanes.description = Off: the notes and the singing show on the main screen only.
+settings.noteBars.title = Note bars
+settings.noteBars.hits.label = Show where each note was hit
+settings.noteBars.hits.description = A sung note fills only where you were on it, so late starts and misses stay visible.
+settings.noteBars.live.label = Also while singing
+settings.noteBars.live.description = The same gaps show during the note. Switch off if singing stutters.
+settings.noteBars.gap.label = Fill small gaps
+settings.noteBars.gap.description = Gaps up to this length are filled in. Lower shows more detail.
 settings.display.empty = No displays found.
 settings.display.primary = Main display
 
