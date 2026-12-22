@@ -100,6 +100,8 @@ settings.noteBars.live.label = Auch während des Singens
 settings.noteBars.live.description = Die Lücken sind schon während der Note zu sehen. Bei Rucklern ausschalten.
 settings.noteBars.gap.label = Kleine Lücken füllen
 settings.noteBars.gap.description = Lücken bis zu dieser Länge werden gefüllt. Niedriger zeigt mehr Details.
+settings.noteBars.hold.label = Minimale Notenlänge
+settings.noteBars.hold.description = Wie lange jeder erkannte Ton zählt. Niedriger ist strenger und ändert die Punkte (Standard 90 ms).
 settings.display.empty = Keine Bildschirme gefunden.
 settings.display.primary = Hauptbildschirm
 

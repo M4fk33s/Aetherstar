@@ -1,4 +1,5 @@
 import { HIT_GAP_DEFAULT_MS, HIT_GAP_MAX_MS, HIT_GAP_MIN_MS } from '../game/lane/hitSegments'
+import { SAMPLE_HOLD_MAX_MS, SAMPLE_HOLD_MIN_MS, SAMPLE_HOLD_MS } from '../game/matching/noteCoverage'
 import { create } from 'zustand'
 import {
   MIC_LINK_CONFIDENCE_DEFAULT,
@@ -56,6 +57,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   noteHitSegments: false,
   noteHitSegmentsLive: false,
   noteHitGapMs: HIT_GAP_DEFAULT_MS,
+  noteSampleHoldMs: SAMPLE_HOLD_MS,
   muteEffectsWhileSinging: false,
   groupSongsByArtist: false,
   micLinkHoldSeconds: MIC_LINK_HOLD_DEFAULT_SECONDS,
@@ -96,6 +98,8 @@ interface AppPreferencesState extends AppPreferences {
   setNoteHitSegmentsLive: (on: boolean) => void
   /** Clamped to the allowed range; a non-number is ignored. */
   setNoteHitGapMs: (ms: number) => void
+  /** Clamped to the allowed range; a non-number is ignored. */
+  setNoteSampleHoldMs: (ms: number) => void
   /** Silence the hit sounds and other effects that play while singing. Anything but a boolean is ignored. */
   setMuteEffectsWhileSinging: (muted: boolean) => void
   /** The song-selection "Group by artist" box. */
@@ -114,6 +118,11 @@ function clampUnit(value: unknown, fallback: number): number {
 function sanitizeHitGapMs(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return HIT_GAP_DEFAULT_MS
   return Math.round(Math.min(HIT_GAP_MAX_MS, Math.max(HIT_GAP_MIN_MS, value)))
+}
+
+function sanitizeSampleHoldMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return SAMPLE_HOLD_MS
+  return Math.round(Math.min(SAMPLE_HOLD_MAX_MS, Math.max(SAMPLE_HOLD_MIN_MS, value)))
 }
 
 /** A stored mixer is trusted per channel, never whole: one bad value must not reset the other four. */
@@ -147,6 +156,7 @@ function readPersisted(): AppPreferences {
       noteHitSegments: parsed.noteHitSegments === true,
       noteHitSegmentsLive: parsed.noteHitSegmentsLive === true,
       noteHitGapMs: sanitizeHitGapMs(parsed.noteHitGapMs),
+      noteSampleHoldMs: sanitizeSampleHoldMs(parsed.noteSampleHoldMs),
       muteEffectsWhileSinging:
         typeof parsed.muteEffectsWhileSinging === 'boolean'
           ? parsed.muteEffectsWhileSinging
@@ -185,6 +195,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       noteHitSegments,
       noteHitSegmentsLive,
       noteHitGapMs,
+      noteSampleHoldMs,
       muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
@@ -203,6 +214,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       noteHitSegments,
       noteHitSegmentsLive,
       noteHitGapMs,
+      noteSampleHoldMs,
       muteEffectsWhileSinging,
       groupSongsByArtist,
       micLinkHoldSeconds,
@@ -245,6 +257,11 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       if (typeof ms !== 'number' || !Number.isFinite(ms)) return
       const next = sanitizeHitGapMs(ms)
       if (get().noteHitGapMs !== next) update({ noteHitGapMs: next })
+    },
+    setNoteSampleHoldMs: (ms) => {
+      if (typeof ms !== 'number' || !Number.isFinite(ms)) return
+      const next = sanitizeSampleHoldMs(ms)
+      if (get().noteSampleHoldMs !== next) update({ noteSampleHoldMs: next })
     },
     setRankCardGrowth: (growth) => {
       if (typeof growth !== 'number' || !Number.isFinite(growth)) return

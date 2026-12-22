@@ -129,6 +129,8 @@ settings.noteBars.live.label = Also while singing
 settings.noteBars.live.description = The same gaps show during the note. Switch off if singing stutters.
 settings.noteBars.gap.label = Fill small gaps
 settings.noteBars.gap.description = Gaps up to this length are filled in. Lower shows more detail.
+settings.noteBars.hold.label = Minimum note length
+settings.noteBars.hold.description = How long each detected tone counts. Lower is stricter and changes the score (default 90 ms).
 settings.display.empty = No displays found.
 settings.display.primary = Main display
 

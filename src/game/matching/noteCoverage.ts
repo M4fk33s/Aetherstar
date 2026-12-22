@@ -37,8 +37,14 @@ import { segmentsFromIntervals, type HitSegment } from '../lane/hitSegments'
 /** Window the per-sample verdict averages over -- one cycle of real vibrato (4-7 Hz). */
 export const PITCH_WINDOW_MS = 200
 
-/** How long one sample speaks for, centred on its own timestamp (~3x the detector's hop). */
+/**
+ * How long one sample speaks for by default, centred on its own timestamp (the
+ * detector sends one every 10 ms). Adjustable in Settings > Graphics > Note
+ * bars: it changes what is scored, not only what is drawn.
+ */
 export const SAMPLE_HOLD_MS = 90
+export const SAMPLE_HOLD_MIN_MS = 10
+export const SAMPLE_HOLD_MAX_MS = 100
 
 /** How much of a note's start is not charged to the singer -- the consonant, the glide, the breath. */
 export const ONSET_GRACE_MS = 60
@@ -179,6 +185,7 @@ export function measureCoverage(
   observedUntilMs?: number | null,
   /** Gaps up to this long are closed in `hitSegments`. Drawing only. */
   hitGapMs?: number,
+  sampleHoldMs: number = SAMPLE_HOLD_MS,
 ): CoverageResult {
   const beats = beatCount(lengthBeats)
   if (samples.length === 0) {
@@ -219,7 +226,7 @@ export function measureCoverage(
 
   // The union of every in-tolerance sample's hold, clipped to [from, to], as
   // sorted disjoint intervals. Samples ascend, so one forward cursor merges.
-  const half = SAMPLE_HOLD_MS / 2
+  const half = sampleHoldMs / 2
   const intervals: number[] = []
   let cursor = from
   let coveredMs = 0

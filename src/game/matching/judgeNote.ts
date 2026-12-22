@@ -58,6 +58,8 @@ export function judgeNote(
   voicedSamples?: readonly PitchSample[],
   /** See `measureCoverage`: how the hit segments are drawn, never what they score. */
   hitGapMs?: number,
+  /** How long one detected sample counts for. Omitted: the default. */
+  sampleHoldMs?: number,
 ): NoteJudgement {
   if (note.kind === 'freestyle') return UNSCORED_JUDGEMENT
 
@@ -105,6 +107,7 @@ export function judgeNote(
     rap ? () => true : (deviation) => isWithinSemitoneTolerance(deviation, toleranceSemitones),
     observedUntilMs,
     hitGapMs,
+    sampleHoldMs,
   )
 
   const dead = rap || Math.abs(result.onPitchDeviationCents) <= TOLERANCE_BANDS_CENTS.epic

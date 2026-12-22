@@ -1,4 +1,5 @@
 import { HIT_GAP_MAX_MS, HIT_GAP_MIN_MS } from '../game/lane/hitSegments'
+import { SAMPLE_HOLD_MAX_MS, SAMPLE_HOLD_MIN_MS } from '../game/matching/noteCoverage'
 import { GlassSlider } from '../design/primitives/GlassSlider'
 import { GlassToggle } from '../design/primitives/GlassToggle'
 import { useT } from '../i18n'
@@ -16,6 +17,9 @@ export function SettingsNoteBarsPanel() {
   const gapMs = useAppPreferencesStore((state) => state.noteHitGapMs)
   const setGapMs = useAppPreferencesStore((state) => state.setNoteHitGapMs)
   const gapLabel = t('settings.noteBars.gap.label')
+  const holdMs = useAppPreferencesStore((state) => state.noteSampleHoldMs)
+  const setHoldMs = useAppPreferencesStore((state) => state.setNoteSampleHoldMs)
+  const holdLabel = t('settings.noteBars.hold.label')
 
   return (
     <SettingsPanel title={t('settings.noteBars.title')} testId="settings-note-bars-panel">
@@ -52,6 +56,20 @@ export function SettingsNoteBarsPanel() {
           />
         </SettingsRow>
       )}
+      {/* Always there: it changes the score, with or without the hit display. */}
+      <SettingsRow label={holdLabel} description={t('settings.noteBars.hold.description')}>
+        <GlassSlider
+          label={holdLabel}
+          data-testid="settings-note-bars-hold"
+          className="w-48"
+          value={holdMs}
+          min={SAMPLE_HOLD_MIN_MS}
+          max={SAMPLE_HOLD_MAX_MS}
+          step={5}
+          valueText={`${holdMs}ms`}
+          onChange={setHoldMs}
+        />
+      </SettingsRow>
     </SettingsPanel>
   )
 }

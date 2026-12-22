@@ -76,6 +76,8 @@ export interface AppPreferences {
   noteHitSegmentsLive: boolean
   /** ...gaps up to this many milliseconds are filled in (10..100). */
   noteHitGapMs: number
+  /** Settings > Graphics > Note bars: how long one detected tone counts, 10..100 ms. Affects the score. */
+  noteSampleHoldMs: number
   /**
    * Settings > Audio & Mics > Volume, under the Effects slider: keep the sounds
    * that play *during* a song (the hit sounds, the duel lead-change chime)

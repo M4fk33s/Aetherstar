@@ -688,6 +688,7 @@ export function Gameplay({
           observedUntil,
           pendingVoicedRef.current,
           useAppPreferencesStore.getState().noteHitGapMs,
+          useAppPreferencesStore.getState().noteSampleHoldMs,
         )
         const points = scoreNote(note, judgment.credit, plan)
         // `credit` rides along on the event because the note lane turns it into
