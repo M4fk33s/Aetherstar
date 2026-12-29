@@ -1,5 +1,6 @@
 // One profile on the Player Selection screen: an avatar, the mic it is holding
 // for this song, and the player's name.
+import { useAppPreferencesStore } from '../settings/appPreferencesStore'
 import { motion, useReducedMotion } from 'framer-motion'
 import { BORDER_RADIUS_PERCENT, PlayerBadge } from '../players/PlayerBadge'
 import { NEUTRAL_FALLBACK_COLOR } from '../players/colors'
@@ -73,6 +74,7 @@ export function SelectablePlayerBadge({
   disabled = false,
   onClick,
 }: SelectablePlayerBadgeProps) {
+  const tapToIdentify = useAppPreferencesStore((state) => state.micTapToIdentify)
   const t = useT()
   const reduceMotion = useReducedMotion()
   const selected = micNumber !== null
@@ -112,11 +114,12 @@ export function SelectablePlayerBadge({
                 bindListening
                   ? bindSecondsLeft === null
                     ? t('assign.bind.listeningStart')
-                    : t('assign.bind.listeningShort', { seconds: bindSecondsLeft })
+                    : t(tapToIdentify ? 'assign.bind.listeningTap' : 'assign.bind.listeningShort', { seconds: bindSecondsLeft })
                   : `${playerLabel} \u{1F3A4}`
               }
               ariaLabel={
-                bindListening ? t('assign.bind.listening', { player: playerLabel }) : t('assign.bind.label', { player: playerLabel })
+                bindListening
+                  ? t(tapToIdentify ? 'assign.bind.listeningTapLabel' : 'assign.bind.listening', { player: playerLabel }) : t('assign.bind.label', { player: playerLabel })
               }
               color={rimColor}
               height={micRowHeight}

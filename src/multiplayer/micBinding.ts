@@ -12,13 +12,16 @@
 import { freshLatestPitch, getCaptureStream, usePitchStore } from '../audio/pitchStore'
 import type { AudioDevice } from '../audio/types'
 import { formatCaptureKey } from './captureKey'
-import { createSteadyToneDetector, type SteadyToneConfig } from './steadyTone'
+import { createSteadyToneDetector, DEFAULT_STEADY_TONE, type SteadyToneConfig } from './steadyTone'
+import { CONFIDENCE_THRESHOLD } from './useTapToIdentify'
 import { MIC_SLOT_COUNT } from './types'
 
 /** The longest a listen lasts, start to finish. */
 export const BIND_TIMEOUT_MS = 10_000
 /** How often the inputs are looked at. Fine enough for a 3s note; coarse enough to be free. */
 export const BIND_POLL_MS = 40
+/** Tap to identify ignores this long at the start, so the button's own click sound cannot win. */
+export const TAP_SETTLE_MS = 400
 
 /** A rig has eight physical inputs, so no device is asked about more channels than that. */
 const MAX_CHANNELS_PER_DEVICE = MIC_SLOT_COUNT
@@ -89,6 +92,8 @@ export interface ListenOptions {
   /** Aborting ends the listen at once and puts everything back. */
   signal?: AbortSignal
   tone?: Partial<SteadyToneConfig>
+  /** Tap to identify: the first input to hear a sound wins, with no note to hold (`tone` is not used). */
+  tap?: boolean
   /** Called once the inputs are open and the clock is running: the moment the countdown starts. */
   onListening?: (startedAt: number, timeoutMs: number) => void
 }
@@ -109,7 +114,7 @@ export type ListenResult =
  * the failure case).
  */
 export async function listenForSteadyTone(options: ListenOptions, env: ListenEnv = liveListenEnv): Promise<ListenResult> {
-  const { candidates, timeoutMs = BIND_TIMEOUT_MS, signal, tone, onListening } = options
+  const { candidates, timeoutMs = BIND_TIMEOUT_MS, signal, tone, tap, onListening } = options
   if (signal?.aborted) return { status: 'aborted' }
 
   const opened = candidates.filter((candidate) => !env.isCapturing(candidate.key))
@@ -148,17 +153,31 @@ export async function listenForSteadyTone(options: ListenOptions, env: ListenEnv
     const poll = () => {
       if (settled) return
       const now = env.now()
+      // Tap to identify: the loudest input that hears something in this pass.
+      let tapped: InputCandidate | undefined
+      let tappedLevel = -1
       for (const candidate of candidates) {
         const heard = env.latestPitch(candidate.key, now)
         // A frame is only news once: the stream keeps handing back the last one until a newer arrives.
         if (!heard || lastHeard.get(candidate.key) === heard) continue
         lastHeard.set(candidate.key, heard)
+        if (tap) {
+          if (now - startedAt < TAP_SETTLE_MS) continue
+          // The same certainty as Settings' tap to identify, plus a level floor against room noise.
+          if (heard.confidence < CONFIDENCE_THRESHOLD) continue
+          if (heard.rms !== undefined && heard.rms < DEFAULT_STEADY_TONE.minRms) continue
+          if ((heard.rms ?? 0) > tappedLevel) {
+            tapped = candidate
+            tappedLevel = heard.rms ?? 0
+          }
+          continue
+        }
         // Stamped with this clock, not the frame's own: the run is timed against `now` below.
         detector.feed(candidate.key, { t: now, hz: heard.hz, confidence: heard.confidence, rms: heard.rms })
       }
 
       const winnerKey = detector.winner(now)
-      const input = winnerKey === null ? undefined : candidates.find((candidate) => candidate.key === winnerKey)
+      const input = tap ? tapped : candidates.find((candidate) => candidate.key === winnerKey)
       if (input) return settle({ status: 'found', input })
       if (now - startedAt >= timeoutMs) return settle({ status: 'timeout' })
       timer = setTimeout(poll, BIND_POLL_MS)

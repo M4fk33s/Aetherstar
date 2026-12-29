@@ -37,6 +37,7 @@ describe('useAppPreferencesStore', () => {
       rankingPlacement: 'topRight',
       muteEffectsWhileSinging: false,
       groupSongsByArtist: false,
+      micTapToIdentify: false,
       micLinkHoldSeconds: 1.5,
       micLinkConfidence: 0.6,
     })

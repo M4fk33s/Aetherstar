@@ -55,9 +55,11 @@ export function MicBindNotice({ notice }: MicBindNoticeProps) {
                 </>
               ) : (
                 <>
-                  <p className="text-2xl font-bold text-[var(--ae-text-primary)]">{t('assign.bind.none')}</p>
+                  <p className="text-2xl font-bold text-[var(--ae-text-primary)]">{t(notice.tap ? 'assign.bind.noneTap' : 'assign.bind.none')}</p>
                   <p className="mt-2 text-base font-semibold text-[var(--ae-text-secondary)]">
-                    {t('assign.bind.noneHint', { seconds: String(notice.holdSeconds) })}
+                    {notice.tap
+                      ? t('assign.bind.noneTapHint')
+                      : t('assign.bind.noneHint', { seconds: String(notice.holdSeconds) })}
                   </p>
                 </>
               )}

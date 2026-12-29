@@ -92,6 +92,8 @@ export interface AppPreferences {
    * filter, so it is remembered and a finished song does not reset it.
    */
   groupSongsByArtist: boolean
+  /** Player Selection links a mic on the first sound (tap to identify) instead of a held note. */
+  micTapToIdentify: boolean
   /**
    * Settings > Audio & Mics > Microphone selection: how long, in seconds, a
    * steady note has to be held when a singer links a microphone by sound on

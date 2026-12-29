@@ -91,6 +91,8 @@ settings.monitor.level.description = If you hear whistling, turn this down or mo
 settings.monitor.level.disabled = Turn on "Hear the microphones" to set how loud they are.
 
 settings.micLink.title = Microphone selection
+settings.micLink.tap.label = Tap to identify
+settings.micLink.tap.description = Link a microphone on the player selection screen by tapping it, without holding a note.
 settings.micLink.hold.label = Note length
 settings.micLink.hold.description = How long a steady note has to be held to link a microphone on the player selection screen.
 # {seconds} is the note length, e.g. 3 or 2.5.
@@ -565,6 +567,10 @@ assign.bind.cleared = Link a new microphone for {players}.
 assign.bind.none = No steady note heard
 assign.bind.noneHint = Hold one steady note for {seconds} s, close to your microphone.
 # Shown by Start when a picked singer has had their microphone taken and not linked a new one.
+assign.bind.listeningTap = Tap… {seconds}
+assign.bind.listeningTapLabel = Listening for {player}'s microphone. Tap it, or press to cancel.
+assign.bind.noneTap = No microphone heard
+assign.bind.noneTapHint = Tap your microphone or speak into it.
 assign.bind.needsLink = Link a microphone first: {players}
 assign.difficulty.label = Difficulty for {name}
 assign.difficulty.easy = Easy

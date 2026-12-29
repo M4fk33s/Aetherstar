@@ -1,6 +1,6 @@
 import { freshLatestPitch, getCaptureStream, usePitchStore } from '../audio/pitchStore'
 
-const CONFIDENCE_THRESHOLD = 0.5
+export const CONFIDENCE_THRESHOLD = 0.5
 
 /** Briefly captures every candidate device at once; the first to cross the confidence threshold wins. */
 export function useTapToIdentify(deviceIds: string[], threshold = CONFIDENCE_THRESHOLD): Promise<string> {

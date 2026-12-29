@@ -28,6 +28,8 @@ export type BindNotice =
       playerNumber: number
       /** How long a note has to be held (Settings), so the message can say how long to try. */
       holdSeconds: number
+      /** Listened in tap-to-identify mode, so the hint asks for a tap instead of a note. */
+      tap: boolean
     }
 
 /** `Omit` that keeps each member of a union whole, so `micName` survives on the "linked" one. */
@@ -107,7 +109,11 @@ export function useMicBinding(heldSlots: readonly number[]): MicBinding {
 
       const current = () => controllerRef.current === controller
       // Read as the listen starts: changing a setting never disturbs one that is already running.
-      const { micLinkHoldSeconds: holdSeconds, micLinkConfidence: minConfidence } = useAppPreferencesStore.getState()
+      const {
+        micTapToIdentify: tap,
+        micLinkHoldSeconds: holdSeconds,
+        micLinkConfidence: minConfidence,
+      } = useAppPreferencesStore.getState()
       const finish = (next: DistributiveOmit<BindNotice, 'id'>) => {
         if (!current()) return
         idle()
@@ -128,10 +134,11 @@ export function useMicBinding(heldSlots: readonly number[]): MicBinding {
           if (!current()) return
 
           const candidates = candidateInputs(usePitchStore.getState().devices)
-          if (candidates.length === 0) return finish({ kind: 'none', playerNumber: micNumber, holdSeconds })
+          if (candidates.length === 0) return finish({ kind: 'none', playerNumber: micNumber, holdSeconds, tap })
 
           const result = await listenForSteadyTone({
             candidates,
+            tap,
             signal: controller.signal,
             tone: { holdMs: holdSeconds * 1000, minConfidence },
             onListening: (startedAt, timeoutMs) => {
@@ -139,7 +146,7 @@ export function useMicBinding(heldSlots: readonly number[]): MicBinding {
             },
           })
           if (!current() || result.status === 'aborted') return
-          if (result.status === 'timeout') return finish({ kind: 'none', playerNumber: micNumber, holdSeconds })
+          if (result.status === 'timeout') return finish({ kind: 'none', playerNumber: micNumber, holdSeconds, tap })
 
           const { input } = result
           try {
@@ -160,11 +167,11 @@ export function useMicBinding(heldSlots: readonly number[]): MicBinding {
               .slots.map((slot) => captureKeyOfSlot(slot))
               .filter((key): key is string => key !== null)
             await releaseListenedInput(input, usedKeys)
-            finish({ kind: 'none', playerNumber: micNumber, holdSeconds })
+            finish({ kind: 'none', playerNumber: micNumber, holdSeconds, tap })
           }
         } catch (error) {
           logCrash('assign:listen-for-mic', error, { micNumber })
-          finish({ kind: 'none', playerNumber: micNumber, holdSeconds })
+          finish({ kind: 'none', playerNumber: micNumber, holdSeconds, tap })
         }
       })()
     },

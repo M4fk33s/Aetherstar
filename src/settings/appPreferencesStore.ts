@@ -60,6 +60,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   noteSampleHoldMs: SAMPLE_HOLD_MS,
   muteEffectsWhileSinging: false,
   groupSongsByArtist: false,
+  micTapToIdentify: false,
   micLinkHoldSeconds: MIC_LINK_HOLD_DEFAULT_SECONDS,
   micLinkConfidence: MIC_LINK_CONFIDENCE_DEFAULT,
 }
@@ -104,6 +105,7 @@ interface AppPreferencesState extends AppPreferences {
   setMuteEffectsWhileSinging: (muted: boolean) => void
   /** The song-selection "Group by artist" box. */
   setGroupSongsByArtist: (grouped: boolean) => void
+  setMicTapToIdentify: (enabled: boolean) => void
   /** How long a note has to be held to link a microphone, in seconds. Clamped to the allowed range. */
   setMicLinkHoldSeconds: (seconds: number) => void
   /** How sure the pitch detector must be of a frame for it to count towards a linking note. Clamped to the allowed range. */
@@ -163,6 +165,7 @@ function readPersisted(): AppPreferences {
           : DEFAULT_PREFERENCES.muteEffectsWhileSinging,
       groupSongsByArtist:
         typeof parsed.groupSongsByArtist === 'boolean' ? parsed.groupSongsByArtist : DEFAULT_PREFERENCES.groupSongsByArtist,
+      micTapToIdentify: parsed.micTapToIdentify === true,
       micLinkHoldSeconds: sanitizeMicLinkHoldSeconds(parsed.micLinkHoldSeconds),
       micLinkConfidence: sanitizeMicLinkConfidence(parsed.micLinkConfidence),
     }
@@ -198,6 +201,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       noteSampleHoldMs,
       muteEffectsWhileSinging,
       groupSongsByArtist,
+      micTapToIdentify,
       micLinkHoldSeconds,
       micLinkConfidence,
     } = get()
@@ -217,6 +221,7 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
       noteSampleHoldMs,
       muteEffectsWhileSinging,
       groupSongsByArtist,
+      micTapToIdentify,
       micLinkHoldSeconds,
       micLinkConfidence,
       ...patch,
@@ -272,6 +277,10 @@ export const useAppPreferencesStore = create<AppPreferencesState>((set, get) => 
     setMuteEffectsWhileSinging: (muted) => {
       if (typeof muted !== 'boolean' || get().muteEffectsWhileSinging === muted) return
       update({ muteEffectsWhileSinging: muted })
+    },
+    setMicTapToIdentify: (enabled) => {
+      if (typeof enabled !== 'boolean' || get().micTapToIdentify === enabled) return
+      update({ micTapToIdentify: enabled })
     },
     setGroupSongsByArtist: (grouped) => {
       if (typeof grouped !== 'boolean' || get().groupSongsByArtist === grouped) return
