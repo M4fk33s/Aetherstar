@@ -1,6 +1,7 @@
 // `assign` phase: pick who sings this song. Picking also hands out the mics
-// set up in Settings, lowest number first, in the order singers are picked; a
-// claim lasts one song.
+// set up in Settings, lowest number first, in the order singers are picked. The
+// line-up is picked again for the next song until the program is closed (see
+// lineupMemory.ts).
 import { useEffect, useMemo, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { usePlayersStore } from '../players/store'
@@ -17,6 +18,7 @@ import { isConfigured } from '../multiplayer/types'
 import { useMicSlotStore } from '../multiplayer/store'
 import { MicBindNotice } from './MicBindNotice'
 import { useMicBinding } from './useMicBinding'
+import { recallLineup, rememberLineup } from './lineupMemory'
 import { setAudienceAssignSelection } from '../audience/audienceBroadcast'
 import { tokens } from '../design/tokens'
 import { useT, type TFunction } from '../i18n'
@@ -92,11 +94,20 @@ export function SessionAssign() {
   const { navigate } = useScene()
   const playSfx = useSfx((state) => state.play)
   // Order matters and *is* the mic assignment: index 0 holds mic 1.
-  const [pickedIds, setSelectedIds] = useState<string[]>([])
+  const [pickedIds, setSelectedIds] = useState<string[]>(recallLineup)
+  useEffect(() => {
+    rememberLineup(pickedIds)
+  }, [pickedIds])
   // Versus is a duel. Derived rather than trimmed in an effect, so a switch to
   // Versus with three already picked never renders a three-way line-up even
   // for a frame: the first two picks (mics 1 and 2) stay, the rest drop out.
-  const selectedIds = useMemo(() => clampLineupForMode(pickedIds, mode), [pickedIds, mode])
+  // A remembered singer who has since been removed from the roster drops out, so
+  // they cannot hold a mic unseen. (An empty roster is one still loading.)
+  const knownIds = useMemo(
+    () => (players.length === 0 ? pickedIds : pickedIds.filter((id) => players.some((player) => player.id === id))),
+    [pickedIds, players],
+  )
+  const selectedIds = useMemo(() => clampLineupForMode(knownIds, mode), [knownIds, mode])
   /** Whether the inline "Add player" form is open. */
   const [isCreating, setIsCreating] = useState(false)
 
@@ -199,7 +210,12 @@ export function SessionAssign() {
   function toggle(playerId: string) {
     playSfx(selectedIds.includes(playerId) ? 'back' : 'click')
     setSelectedIds((prev) =>
-      toggleMicAssignment(clampLineupForMode(prev, mode), playerId, claimable.slice(0, maxSingers)),
+      toggleMicAssignment(
+        // From what is on screen: a remembered singer past the mics there are now is not picked.
+        clampLineupForMode(prev.filter((id) => selectedIds.includes(id)), mode).slice(0, maxSingers),
+        playerId,
+        claimable.slice(0, maxSingers),
+      ),
     )
   }
 
@@ -379,7 +395,7 @@ export function SessionAssign() {
               sfx="confirm"
               data-testid="session-assign-start"
               disabled={!canStart}
-              onClick={() => canStart && assignPlayers(selectedIds)}
+              onClick={() => canStart && assignPlayers(selectedIds.slice(0, maxSingers))}
             >
               {t('assign.start')}
             </SessionButton>

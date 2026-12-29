@@ -193,6 +193,12 @@ export function prefetchChart(absoluteTxtPath: string | null | undefined): void 
   void loadChart(absoluteTxtPath).catch(() => {})
 }
 
+/** As `prefetchChart`, but hands over the result (`chart` is null when it cannot be loaded). */
+export function preloadChart(absoluteTxtPath: string): Promise<ChartLoadResult> {
+  const cached = readCache(absoluteTxtPath)
+  return cached ? Promise.resolve(cached) : loadChart(absoluteTxtPath)
+}
+
 /** Fetches a chart's raw text over app-media://, parses it, and resolves its source directory. */
 export function useChartLoader(absoluteTxtPath: string | null): ChartLoadResult {
   // Seeded from the cache so a second consumer of the same chart -- or one

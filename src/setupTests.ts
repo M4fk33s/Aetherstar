@@ -1,3 +1,5 @@
+import { afterEach } from 'vitest'
+import { forgetLineup } from './session/lineupMemory'
 import '@testing-library/jest-dom'
 
 // jsdom has no ResizeObserver, which several layout hooks observe on mount.
@@ -23,3 +25,6 @@ if (typeof HTMLMediaElement !== 'undefined') {
   HTMLMediaElement.prototype.pause = () => {}
   HTMLMediaElement.prototype.load = () => {}
 }
+
+// The line-up is remembered for as long as the program runs; in a test file that is one test.
+afterEach(() => forgetLineup())

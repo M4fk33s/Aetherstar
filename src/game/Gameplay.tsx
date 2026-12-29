@@ -13,6 +13,7 @@ import { octaveAlign } from './matching/octaveAlign'
 import { createClockBuffer } from './matching/reconcileClock'
 import { computePitchRangeScaleFromPitches, type PitchRangeScale } from './lane/pitchRangeScale'
 import { LANE_HEIGHT_PX, PLAYHEAD_OFFSET_PERCENT } from './lane/LanePanel'
+import { perfMark } from '../perf/perfMarks'
 import { useAppPreferencesStore } from '../settings/appPreferencesStore'
 import { noteHeightForLaneHeight } from './lane/laneStack'
 import { lerpTowards, snapToTarget } from './lane/pitchSmoothing'
@@ -282,6 +283,7 @@ export function Gameplay({
       }
 
       try {
+        perfMark('mic:start')
         await usePitchStore.getState().startCapture(target)
       } catch {
         if (!cancelled) report(playerId, 'no-capture', target)
@@ -311,6 +313,7 @@ export function Gameplay({
       if (captureOwners.get(playerId) === ownership) captureOwners.delete(playerId)
       useMicHealthStore.getState().clear(playerId)
       if (startedKey !== null) {
+        perfMark('mic:stop')
         // Safe to issue unconditionally: usePitchStore serializes start/stop
         // per capture key, so a replacing run's start -- issued after this
         // stop -- is applied after it and wins, rather than racing it.

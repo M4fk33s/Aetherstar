@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { SongChart } from '../../contracts/types'
 import { useSongGain } from '../../audio/useSongGain'
 import { SONGLOAD_PREFIX, logSongLoad, logSongLoadError } from '../../diagnostics/log'
@@ -9,6 +9,7 @@ import { isNativelyPlayableVideo } from './isNativelyPlayableVideo'
 import { resolveBackgroundUrl, resolveCoverUrl, resolveExactMediaPath, resolveMediaPath } from './resolveMediaPath'
 import { planStemPlayback } from './stemPlan'
 import { useStemAudio } from './useStemAudio'
+import { claimPreparedVideo, peekPreparedVideo, releaseVideo } from './videoPreload'
 
 interface StageMediaProps {
   chart: SongChart
@@ -120,6 +121,42 @@ export function StageMedia({
     [videoRef],
   )
 
+  // A video loaded ahead of this stage (the medley's next song) is shown as it
+  // is, in place of a new <video>. Only looked for at mount.
+  const [adopted] = useState(() => {
+    const element = videoUrl ? peekPreparedVideo(videoUrl) : null
+    return element ? { url: videoUrl, element } : null
+  })
+  const preparedElement = adopted && adopted.url === videoUrl && !videoFailed ? adopted.element : null
+  const videoHostRef = useRef<HTMLDivElement>(null)
+
+  // A layout effect, so `videoRef` is set before Stage's own effects start the song.
+  useLayoutEffect(() => {
+    const host = videoHostRef.current
+    if (!preparedElement || !host) return
+    claimPreparedVideo(preparedElement)
+    preparedElement.className = 'absolute inset-0 w-full h-full object-cover'
+    host.appendChild(preparedElement)
+    attachVideo(preparedElement)
+    const onFrame = () => setVideoHasFrame(true)
+    const onError = () => {
+      logVideoUnavailable(preparedElement)
+      setVideoFailed(true)
+    }
+    preparedElement.addEventListener('loadeddata', onFrame)
+    preparedElement.addEventListener('error', onError)
+    return () => {
+      preparedElement.removeEventListener('loadeddata', onFrame)
+      preparedElement.removeEventListener('error', onError)
+      attachVideo(null)
+      preparedElement.remove()
+      // Deferred: StrictMode runs this and the effect again straight away.
+      queueMicrotask(() => {
+        if (!preparedElement.isConnected) releaseVideo(preparedElement)
+      })
+    }
+  }, [preparedElement, attachVideo])
+
   /**
    * The clock element, plus the normalisation gain, in one attach point.
    *
@@ -170,7 +207,11 @@ export function StageMedia({
     let frame = 0
     const tick = () => {
       const element = clockElementRef.current
-      if (element) element.volume = Math.min(1, Math.max(0, songGainRef.current * fadeGainRef.current))
+      if (element) {
+        // Only the three seconds of a fade change it; the rest of the song it stands still.
+        const volume = Math.min(1, Math.max(0, songGainRef.current * fadeGainRef.current))
+        if (element.volume !== volume) element.volume = volume
+      }
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
@@ -182,6 +223,10 @@ export function StageMedia({
     setVideoFailed(false)
     setVideoHasFrame(false)
   }, [videoUrl])
+  // After the reset above: a prepared video usually has its frame already, and will not say so again.
+  useEffect(() => {
+    if (preparedElement && preparedElement.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setVideoHasFrame(true)
+  }, [preparedElement])
   useEffect(() => {
     setVocalStemFailed(false)
     setFailedClockUrls(new Set())
@@ -247,7 +292,8 @@ export function StageMedia({
           hidden={Boolean(videoUrl) && !videoFailed && videoHasFrame}
         />
       </div>
-      {videoUrl && !videoFailed && (
+      {preparedElement && <div ref={videoHostRef} data-testid="stage-prepared-video" />}
+      {videoUrl && !videoFailed && !preparedElement && (
         <video
           ref={attachVideo}
           src={videoUrl}

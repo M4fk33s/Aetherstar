@@ -38,9 +38,10 @@ vi.mock('../../../scenes/Sing', async () => {
 vi.mock('../../../stage/chart/useChartLoader', () => ({
   useChartLoader: (path: string) => ({ status: 'ready', chart: charts[path] }),
   prefetchChart: vi.fn(),
+  preloadChart: vi.fn((path: string) => Promise.resolve({ chart: charts[path] ?? null, sourceDir: path })),
 }))
 vi.mock('../../../stage/media/prefetchMedia', () => ({ prefetchAudio: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('../../../stage/media/resolveMediaPath', () => ({ toAppMediaUrl: (path: string) => path }))
+vi.mock('../../../stage/media/resolveMediaPath', () => ({ toAppMediaUrl: (path: string) => path, resolveMediaPath: () => null }))
 
 // 300 bpm: one beat is 50 ms. Lines of 3.5 s and a 0.5 s breath; the first note at 4 s.
 function chartOf(lineCount = 60): SongChart {

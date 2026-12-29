@@ -556,7 +556,12 @@ export function mountBurstRenderer(canvas: HTMLCanvasElement): () => void {
       gl.deleteVertexArray(resources.vao)
       resources = null
     }
-    if (activeSpawn === spawn) activeSpawn = null
-    setStatus('idle')
+    // A medley has two stages for a moment, and the newer layer is the one in
+    // use: the older one leaving must not report the GPU layer as gone, or
+    // every later burst of that song falls back to the DOM.
+    if (activeSpawn === spawn || activeSpawn === null) {
+      activeSpawn = null
+      setStatus('idle')
+    }
   }
 }

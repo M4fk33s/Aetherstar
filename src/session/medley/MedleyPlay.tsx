@@ -22,25 +22,39 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { SongChart } from '../../contracts/types'
 import type { LibrarySong } from '../../library/types'
 import { Sing } from '../../scenes/Sing'
+import { perfMark } from '../../perf/perfMarks'
 import { useScoreStore } from '../../game/state/useScoreStore'
-import { prefetchChart, useChartLoader } from '../../stage/chart/useChartLoader'
+import { preloadChart, useChartLoader } from '../../stage/chart/useChartLoader'
 import { prefetchAudio } from '../../stage/media/prefetchMedia'
-import { toAppMediaUrl } from '../../stage/media/resolveMediaPath'
+import { resolveMediaPath, toAppMediaUrl } from '../../stage/media/resolveMediaPath'
+import { disposePreparedVideo, prepareVideo } from '../../stage/media/videoPreload'
+import { videoTargetMs } from '../../stage/timing/driftCorrection'
 import { usePauseStore } from '../../stage/pause/pauseStore'
 import type { StageControl } from '../../stage/Stage'
 import { useSessionStore } from '../sessionStore'
 import {
   MEDLEY_GAMEPLAY_OFF_BEFORE_HANDOFF_MS,
   MEDLEY_HANDOFF_AFTER_CUT_MS,
-  applySegmentPlan,
   audioGainAt,
   fadeGainAt,
-  planSegment,
-  seededRandom,
   type MedleyRole,
 } from './medleyPlan'
+import { prepareSegment } from './medleyPrepare'
 
 type SongScores = Record<string, number>
+
+/**
+ * How long into a song its successor is prepared: past the crossfade and the
+ * stage's own start-up, and well before the shortest stretch is cut.
+ */
+export const MEDLEY_PREPARE_DELAY_MS = 6000
+
+/** The song after this one, as much as is needed to prepare its stretch. */
+interface NextSegment {
+  song: LibrarySong
+  role: MedleyRole
+  seed: number
+}
 
 function currentScores(): SongScores {
   const scores: SongScores = {}
@@ -52,7 +66,7 @@ function currentScores(): SongScores {
 
 interface MedleySegmentProps {
   song: LibrarySong
-  nextSong: LibrarySong | null
+  next: NextSegment | null
   role: MedleyRole
   seconds: number
   seed: number
@@ -66,15 +80,14 @@ interface MedleySegmentProps {
   onDone: (scores: SongScores | null) => void
 }
 
-function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds, onHandoff, onDone }: MedleySegmentProps) {
+function MedleySegment({ song, next, role, seconds, seed, assignedPlayerIds, onHandoff, onDone }: MedleySegmentProps) {
   const { status, chart } = useChartLoader(song.path)
   // The stretch is planned from the chart as loaded; the same chart and seed
   // always give the same stretch, so a re-render or a restart cuts it alike.
-  const plan = useMemo(
-    () => (chart ? planSegment(chart, role, seconds, seededRandom(seed)) : null),
-    [chart, role, seconds, seed],
-  )
-  const transformChart = useCallback((loaded: SongChart) => (plan ? applySegmentPlan(loaded, plan) : loaded), [plan])
+  // For every song but the first this was already done during the one before.
+  const segment = useMemo(() => (chart ? prepareSegment(chart, role, seconds, seed) : null), [chart, role, seconds, seed])
+  const plan = segment?.plan ?? null
+  const transformChart = useCallback((loaded: SongChart) => (segment ? segment.apply(loaded) : loaded), [segment])
 
   const fadeGainRef = useRef(role === 'first' ? 1 : 0)
   const controlRef = useRef<StageControl | null>(null)
@@ -104,12 +117,31 @@ function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds,
     if (status === 'error') finish(null)
   }, [status, finish])
 
-  // The next song's chart and audio are read while this one plays, so starting it is not a load.
+  // The next song's chart, audio and video are read and its stretch prepared
+  // once this one has settled in, so the change-over has nothing left to do.
+  const nextPath = next?.song.path
+  const nextMp3Path = next?.song.mp3Path
+  const nextRole = next?.role
+  const nextSeed = next?.seed
   useEffect(() => {
-    if (!nextSong) return
-    prefetchChart(nextSong.path)
-    if (nextSong.mp3Path) void prefetchAudio(toAppMediaUrl(nextSong.mp3Path))
-  }, [nextSong])
+    if (!nextPath || !nextRole || nextSeed === undefined) return
+    let cancelled = false
+    // Nothing at once: this song starts during the crossfade, which is no time to read the next one.
+    const timer = window.setTimeout(() => {
+      if (nextMp3Path) void prefetchAudio(toAppMediaUrl(nextMp3Path))
+      void preloadChart(nextPath).then(({ chart: loaded, sourceDir }) => {
+        if (cancelled || !loaded || !sourceDir) return
+        const { plan: nextPlan } = prepareSegment(loaded, nextRole, seconds, nextSeed)
+        const { videoPath, videoGap } = loaded.meta
+        const videoUrl = videoPath ? resolveMediaPath(sourceDir, videoPath) : null
+        if (videoUrl) prepareVideo(videoUrl, videoTargetMs(nextPlan.startMs, (videoGap ?? 0) * 1000) / 1000)
+      })
+    }, MEDLEY_PREPARE_DELAY_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [nextPath, nextMp3Path, nextRole, nextSeed, seconds])
 
   // The fades follow the song's own clock, so they are right however the song
   // started, and hold still while the pause menu is up. The same clock says when
@@ -132,6 +164,7 @@ function MedleySegment({ song, nextSong, role, seconds, seed, assignedPlayerIds,
           if (!handedOffRef.current && ms >= handoffAt) {
             handedOffRef.current = true
             setHandedOff(true)
+            perfMark('medley:handoff')
             onHandoffRef.current(currentScores())
           }
         }
@@ -211,6 +244,9 @@ export function MedleyPlay() {
     return () => useScoreStore.getState().setMedleyCarry(null)
   }, [bankScores])
 
+  // A medley that ends or is broken off leaves no video waiting.
+  useEffect(() => disposePreparedVideo, [])
+
   const handleHandoff = useCallback(
     (songIndex: number, scores: SongScores) => {
       if (handedOffRef.current.has(songIndex)) return
@@ -229,6 +265,7 @@ export function MedleyPlay() {
     (songIndex: number, scores: SongScores | null) => {
       if (handedOffRef.current.has(songIndex)) {
         // A song that had already handed over: its tail is finished and it can go.
+        perfMark('medley:tail-end')
         setOutgoing((current) => (current?.index === songIndex ? null : current))
         return
       }
@@ -246,15 +283,18 @@ export function MedleyPlay() {
   if (!plan || plan.songs.length === 0) return null
 
   const roleOf = (songIndex: number): MedleyRole => (songIndex === 0 ? 'first' : songIndex === lastIndex ? 'last' : 'middle')
+  // Each song its own seed, the same one every time that song is planned.
+  const seedOf = (songIndex: number) => plan.seed + songIndex * 7919
+  const nextOf = (songIndex: number): NextSegment | null =>
+    songIndex < lastIndex ? { song: plan.songs[songIndex + 1], role: roleOf(songIndex + 1), seed: seedOf(songIndex + 1) } : null
   const segmentOf = (songIndex: number) => (
     <MedleySegment
       key={`${songIndex}-${restartToken}`}
       song={plan.songs[songIndex]}
-      nextSong={plan.songs[songIndex + 1] ?? null}
+      next={nextOf(songIndex)}
       role={roleOf(songIndex)}
       seconds={plan.seconds}
-      // Each song its own seed, the same one every time that song is planned.
-      seed={plan.seed + songIndex * 7919}
+      seed={seedOf(songIndex)}
       assignedPlayerIds={assignedPlayerIds}
       onHandoff={(scores) => handleHandoff(songIndex, scores)}
       onDone={(scores) => handleDone(songIndex, scores)}

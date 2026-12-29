@@ -102,7 +102,8 @@ export function applyStemFrame(input: {
   // channel, so the user's guide-vocal fader actually moves it; without one,
   // the clock's volume stands in.
   // Without a guide level the clock's own volume stands in, and that already carries the fade.
-  stem.volume = clampVolume(next.gain * (guideVolume === undefined ? clock.volume : guideVolume * fade))
+  const volume = clampVolume(next.gain * (guideVolume === undefined ? clock.volume : guideVolume * fade))
+  if (stem.volume !== volume) stem.volume = volume
 
   return next
 }
