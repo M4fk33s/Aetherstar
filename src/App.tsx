@@ -7,6 +7,7 @@ import { useScene } from './scenes/useScene'
 import { JUKEBOX_SCENE, isSessionScene, useSessionStore } from './session/sessionStore'
 import { PerfRecorderHost } from './perf/PerfRecorderHost'
 import { useCouchNavigation } from './input/useCouchNavigation'
+import { useHidePointerDuringSong } from './input/useHidePointerDuringSong'
 import { useWebAudioManager } from './audio/useWebAudioManager'
 import { useMicRecovery } from './audio/useMicRecovery'
 import { usePitchCapture } from './audio/usePitchCapture'
@@ -130,6 +131,7 @@ export default function App() {
   // to the same Back the on-screen control uses. Off in the audience window,
   // which is a scoreboard nobody drives.
   useCouchNavigation(handleBack, windowRole !== 'audience')
+  useHidePointerDuringSong()
 
   // Whatever way the song screen is left, nothing stays paused behind it.
   useEffect(() => {

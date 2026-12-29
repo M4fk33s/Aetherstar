@@ -8,6 +8,8 @@ import { tokens } from '../design/tokens'
 import { AddLibraryFolderButton } from '../library/AddLibraryFolderButton'
 import { useLibraryStore } from '../library/useLibraryStore'
 import { useSfx } from '../audio/useSfx'
+import { useEnterToStart } from '../input/useEnterToStart'
+import { isTextEntryElement } from '../input/spatialNavigation'
 import { useAppPreferencesStore } from '../settings/appPreferencesStore'
 import type { LibrarySong } from '../library/types'
 import { usePlayersStore } from '../players/store'
@@ -131,6 +133,20 @@ export function SongSelector({ onSongPicked }: SongSelectorProps) {
   const handleToggleGrouping = useCallback(() => setGroupedByArtist(!groupedByArtist), [groupedByArtist, setGroupedByArtist])
 
   useSelectorShortcuts({ onFavorite: handleToggleFavorite, onAddToQueue: jukebox ? handleAddToQueue : undefined })
+
+  // Enter starts a song: the focused card, else the selected one (also from the search box).
+  useEnterToStart((target, keyboardFocus) => {
+    const path = target?.closest<HTMLElement>('[data-song-path]')?.dataset.songPath
+    if (path !== undefined) {
+      const song = visibleSongs.find((candidate) => candidate.path === path)
+      return song ? () => handleQuickStart(song) : null
+    }
+    if (isTextEntryElement(target)) {
+      // Dropdowns and sliders keep their own Enter.
+      return target instanceof HTMLInputElement && target.type !== 'range' ? handleStart : null
+    }
+    return keyboardFocus && target?.closest('button, a') ? null : handleStart
+  })
 
   if (roots.length === 0) {
     return (

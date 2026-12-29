@@ -6,3 +6,9 @@
 @import "./styles/base.css";
 @import "./styles/animations.css";
 @import "./styles/gameplay-fx.css";
+
+/* No mouse pointer while a song is sung (useHidePointerDuringSong). */
+html.hide-pointer,
+html.hide-pointer * {
+  cursor: none !important;
+}

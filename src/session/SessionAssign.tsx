@@ -8,6 +8,8 @@ import { usePlayersStore } from '../players/store'
 import { useSessionStore } from './sessionStore'
 import { useScene } from '../scenes/useScene'
 import { useSfx } from '../audio/useSfx'
+import { useEnterToStart } from '../input/useEnterToStart'
+import { isTextEntryElement } from '../input/spatialNavigation'
 import { usePitchStore } from '../audio/pitchStore'
 import { SelectablePlayerBadge } from './SelectablePlayerBadge'
 import { PlayerForm } from '../players/PlayerForm'
@@ -206,6 +208,16 @@ export function SessionAssign() {
       ? { id: 'session-assign-versus-full', text: t('assign.versus.full') }
       : { id: 'session-assign-versus-pick', text: t('assign.versus.pickTwo') }
   })()
+
+  // Enter starts the song once the line-up is complete; until then it picks as before (as does Space).
+  useEnterToStart((target, keyboardFocus) => {
+    if (!canStart || isCreating || isTextEntryElement(target)) return null
+    // Back, "Add player" and the like keep their Enter when steered to with the keys.
+    const button = target?.closest('button, a')
+    if (keyboardFocus && button && !button.matches('[data-testid="selectable-player-badge"]')) return null
+    // Through the button itself, so it sounds and behaves exactly like a click.
+    return () => document.querySelector<HTMLButtonElement>('[data-testid="session-assign-start"]')?.click()
+  })
 
   function toggle(playerId: string) {
     playSfx(selectedIds.includes(playerId) ? 'back' : 'click')
